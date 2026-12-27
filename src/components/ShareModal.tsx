@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, ApiError } from '../lib/api';
+import { ConfirmDialog } from './ConfirmModal';
 import type { NoteItem, ShareLink } from '../types';
 
 interface ShareModalProps {
@@ -37,6 +38,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({ note, canSharePublic, on
   const [expiryPreset, setExpiryPreset] = useState<'never' | '1d' | '7d' | '30d' | 'custom'>('7d');
   const [customExpiry, setCustomExpiry] = useState('');
   const [editingShare, setEditingShare] = useState<ShareLink | null>(null);
+  const [pendingDeleteShare, setPendingDeleteShare] = useState<ShareLink | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -388,9 +390,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({ note, canSharePublic, on
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteShare(link.id)}
+                          onClick={() => setPendingDeleteShare(link)}
                           className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
                           title="Delete link"
+                          aria-label="Delete share link"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -436,8 +439,39 @@ export const ShareModal: React.FC<ShareModalProps> = ({ note, canSharePublic, on
     </>
   );
 
+  const confirmModal = (
+    <ConfirmDialog
+      open={Boolean(pendingDeleteShare)}
+      title="Delete share link?"
+      description={
+        <>
+          Are you sure you want to delete this{' '}
+          <strong>{pendingDeleteShare?.visibility}</strong> share link
+          {pendingDeleteShare?.noteTitle ? (
+            <>
+              {' '}for <strong>{pendingDeleteShare.noteTitle}</strong>
+            </>
+          ) : null}
+          ? Anyone with this URL will lose access immediately.
+        </>
+      }
+      confirmLabel="Delete Link"
+      onCancel={() => setPendingDeleteShare(null)}
+      onConfirm={() => {
+        if (!pendingDeleteShare) return;
+        void handleDeleteShare(pendingDeleteShare.id);
+        setPendingDeleteShare(null);
+      }}
+    />
+  );
+
   if (embedded) {
-    return <div className="bg-white dark:bg-slate-950 min-h-full">{innerContent}</div>;
+    return (
+      <div className="bg-white dark:bg-slate-950 min-h-full">
+        {innerContent}
+        {confirmModal}
+      </div>
+    );
   }
 
   return (
@@ -445,6 +479,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({ note, canSharePublic, on
       <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
         {innerContent}
       </div>
+      {confirmModal}
     </div>
   );
 };

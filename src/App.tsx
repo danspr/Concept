@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AuthView } from './components/AuthView';
+import { DeleteWorkspaceModal, type WorkspaceDeletePayload } from './components/ConfirmModal';
 import { DiagramEditor } from './components/DiagramEditor';
 import { ImportModal } from './components/ImportModal';
 import { ItemPropertiesModal } from './components/ItemPropertiesModal';
@@ -111,6 +112,7 @@ export default function App() {
   const [showPropertiesModal, setShowPropertiesModal] = useState(false);
   const [showDocMenu, setShowDocMenu] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [workspaceToDelete, setWorkspaceToDelete] = useState<Workspace | null>(null);
 
   // Mobile-only single-scroll full-screen view state
   const [mobileView, setMobileView] = useState<'doc' | 'explorer' | 'notes' | 'workspaces' | 'profile'>('notes');
@@ -312,8 +314,14 @@ export default function App() {
             const wsItem = msg.payload as Workspace;
             setWorkspaces((prev) => prev.map((w) => (w.id === wsItem.id ? wsItem : w)));
           } else if (msg.type === 'workspace:deleted') {
-            const { id } = msg.payload as { id: string };
+            const { id, migratedCount } = msg.payload as { id: string; migratedCount?: number };
             setWorkspaces((prev) => prev.filter((w) => w.id !== id));
+            if (migratedCount && migratedCount > 0) {
+              fetchSnapshot(user.id);
+            } else {
+              setFolders((prev) => prev.filter((f) => f.workspaceId !== id));
+              setNotes((prev) => prev.filter((n) => n.workspaceId !== id));
+            }
           } else if (msg.type === 'folder:created') {
             const f = msg.payload as Folder;
             setFolders((prev) => (prev.some((x) => x.id === f.id) ? prev : [...prev, f]));
@@ -436,6 +444,80 @@ export default function App() {
     setActiveWorkspaceId(id);
     setActiveNoteId(null);
     await mutateWithOffline('POST', '/api/workspaces', { id, name, color }, 'Workspace created');
+  };
+
+  const handleConfirmDeleteWorkspace = async (payload: WorkspaceDeletePayload) => {
+    const { workspaceId, migrateMode, targetWorkspaceId, noteIds } = payload;
+    setWorkspaceToDelete(null);
+
+    const remainingWorkspaces = workspaces.filter((w) => w.id !== workspaceId);
+    if (remainingWorkspaces.length === 0) {
+      showNotification('Cannot delete your last remaining workspace', 'warn');
+      return;
+    }
+
+    const nextActiveWsId =
+      activeWorkspaceId === workspaceId
+        ? targetWorkspaceId && remainingWorkspaces.some((w) => w.id === targetWorkspaceId)
+          ? targetWorkspaceId
+          : remainingWorkspaces[0].id
+        : activeWorkspaceId;
+
+    const selectedSet = new Set(noteIds || []);
+
+    setWorkspaces(remainingWorkspaces);
+    setCategories((prev) => prev.filter((c) => c.workspaceId !== workspaceId));
+    if (migrateMode === 'all' && targetWorkspaceId) {
+      setFolders((prev) =>
+        prev.map((f) => (f.workspaceId === workspaceId ? { ...f, workspaceId: targetWorkspaceId } : f))
+      );
+      setNotes((prev) =>
+        prev.map((n) =>
+          n.workspaceId === workspaceId
+            ? { ...n, workspaceId: targetWorkspaceId, categoryId: null }
+            : n
+        )
+      );
+    } else if (migrateMode === 'selected' && targetWorkspaceId) {
+      setFolders((prev) => prev.filter((f) => f.workspaceId !== workspaceId));
+      setNotes((prev) =>
+        prev
+          .filter((n) => n.workspaceId !== workspaceId || selectedSet.has(n.id))
+          .map((n) =>
+            n.workspaceId === workspaceId && selectedSet.has(n.id)
+              ? { ...n, workspaceId: targetWorkspaceId, folderId: null, categoryId: null }
+              : n
+          )
+      );
+    } else {
+      setFolders((prev) => prev.filter((f) => f.workspaceId !== workspaceId));
+      setNotes((prev) => prev.filter((n) => n.workspaceId !== workspaceId));
+    }
+
+    if (activeWorkspaceId === workspaceId) {
+      setActiveWorkspaceId(nextActiveWsId);
+      setActiveNoteId(null);
+      setIsEditing(false);
+      setIsVisualFullScreen(false);
+    }
+
+    const notice =
+      migrateMode === 'all'
+        ? 'Workspace deleted & items migrated'
+        : migrateMode === 'selected'
+        ? `Workspace deleted & ${selectedSet.size} item(s) migrated`
+        : 'Workspace deleted';
+
+    await mutateWithOffline(
+      'DELETE',
+      `/api/workspaces/${workspaceId}`,
+      { migrateMode, targetWorkspaceId, noteIds },
+      notice
+    );
+
+    if (user && navigator.onLine) {
+      await fetchSnapshot(user.id);
+    }
   };
 
   const handleCreateFolder = async (parentId: string | null, name: string) => {
@@ -574,7 +656,7 @@ export default function App() {
       setIsEditing(false);
       setIsVisualFullScreen(false);
       setShowMetaPopover(false);
-      setMobileView(mobileDocReturnView);
+      setMobileView((prev) => (prev === 'doc' ? mobileDocReturnView : prev));
     }
     await mutateWithOffline('DELETE', `/api/notes/${noteId}`, undefined, 'Deleted');
   };
@@ -841,6 +923,19 @@ export default function App() {
             )}
           </div>
 
+          {activeWorkspace && (
+            <div className="md:hidden flex items-center gap-1.5 min-w-0 max-w-[52%] shrink">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: activeWorkspace.color || '#2563EB' }}
+                aria-hidden="true"
+              />
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">
+                {activeWorkspace.name}
+              </span>
+            </div>
+          )}
+
           <div className="hidden md:flex items-center gap-2 shrink-0">
             <PWAInstallButton compact />
 
@@ -1052,6 +1147,9 @@ export default function App() {
                   setIsVisualFullScreen(false);
                 }}
                 onCreateWorkspace={handleCreateWorkspace}
+                onDeleteWorkspace={(wsId) =>
+                  setWorkspaceToDelete(workspaces.find((w) => w.id === wsId) || null)
+                }
                 onSelectNote={selectNote}
                 onCreateFolder={handleCreateFolder}
                 onRenameFolder={handleRenameFolder}
@@ -1196,6 +1294,10 @@ export default function App() {
                     setIsVisualFullScreen(false);
                   }}
                   onCreateWorkspace={handleCreateWorkspace}
+                  onDeleteWorkspace={(wsId) => {
+                    setExplorerDrawerOpen(false);
+                    setWorkspaceToDelete(workspaces.find((w) => w.id === wsId) || null);
+                  }}
                   onSelectNote={selectNote}
                   onCreateFolder={handleCreateFolder}
                   onRenameFolder={handleRenameFolder}
@@ -1241,6 +1343,9 @@ export default function App() {
                 setIsVisualFullScreen(false);
               }}
               onCreateWorkspace={handleCreateWorkspace}
+              onDeleteWorkspace={(wsId) =>
+                setWorkspaceToDelete(workspaces.find((w) => w.id === wsId) || null)
+              }
               onSelectNote={selectNote}
               onCreateFolder={handleCreateFolder}
               onRenameFolder={handleRenameFolder}
@@ -1274,6 +1379,7 @@ export default function App() {
               folders={folders}
               notes={notes}
               canCreateWorkspace={user.role === 'admin' || user.permissions.canCreateWorkspace}
+              canEdit={canEditWorkspace}
               onSelectWorkspace={(wsId) => {
                 setActiveWorkspaceId(wsId);
                 const first = notes.find((n) => n.workspaceId === wsId);
@@ -1286,6 +1392,9 @@ export default function App() {
                 void handleCreateWorkspace(name, color);
                 setMobileView('notes');
               }}
+              onDeleteWorkspace={(wsId) =>
+                setWorkspaceToDelete(workspaces.find((w) => w.id === wsId) || null)
+              }
             />
           )}
 
@@ -1399,13 +1508,17 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      setIsVisualFullScreen(false);
                       setShowDocMenu(false);
                       setConfirmingDelete(false);
+                      if (isEditing && activeNote.type === 'note') {
+                        setIsEditing(false);
+                        return;
+                      }
+                      setIsVisualFullScreen(false);
                       setMobileView(mobileDocReturnView);
                     }}
                     className="inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 w-10 h-10 text-slate-700 dark:text-slate-200 shrink-0"
-                    aria-label="Back"
+                    aria-label={isEditing && activeNote.type === 'note' ? 'Back to preview' : 'Back'}
                   >
                     <ArrowLeft className="w-4 h-4" />
                   </button>
@@ -1428,32 +1541,6 @@ export default function App() {
                       {activeNote.type} · {isEditing ? 'Editing' : 'Preview'}
                     </p>
                   </div>
-
-                  {activeNote.type === 'note' && (
-                    <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 h-10 px-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => updateNoteFontSize(noteFontSize - 1)}
-                        disabled={noteFontSize <= 12}
-                        className="w-7 h-8 flex items-center justify-center text-slate-600 dark:text-slate-300 disabled:opacity-35"
-                        aria-label="Decrease text size"
-                      >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="w-7 text-center font-mono text-[10px] tabular-nums text-slate-700 dark:text-slate-200">
-                        {noteFontSize}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => updateNoteFontSize(noteFontSize + 1)}
-                        disabled={noteFontSize >= 28}
-                        className="w-7 h-8 flex items-center justify-center text-slate-600 dark:text-slate-300 disabled:opacity-35"
-                        aria-label="Increase text size"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
 
                   {(activeNote.type === 'canvas' || activeNote.type === 'diagram') && (
                     <button
@@ -2464,6 +2551,14 @@ export default function App() {
           onClose={() => setShowPropertiesModal(false)}
         />
       )}
+
+      <DeleteWorkspaceModal
+        workspace={workspaceToDelete}
+        workspaces={workspaces}
+        notes={notes}
+        onCancel={() => setWorkspaceToDelete(null)}
+        onConfirm={(payload) => void handleConfirmDeleteWorkspace(payload)}
+      />
     </div>
   );
 }

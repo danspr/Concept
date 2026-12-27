@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, FolderKanban, Hash, Plus, Trash2, X } from 'lucide-react';
+import { ConfirmDialog } from './ConfirmModal';
 import type { Category, Tag } from '../types';
 
 interface TagsCategoriesModalProps {
@@ -36,6 +37,11 @@ export const TagsCategoriesModal: React.FC<TagsCategoriesModalProps> = ({
   const [tagName, setTagName] = useState('');
   const [editingTagId, setEditingTagId] = useState<string | null>(null);
   const [editingTagText, setEditingTagText] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: 'category'; id: string; name: string }
+    | { kind: 'tag'; id: string; name: string }
+    | null
+  >(null);
 
   const wsCategories = categories.filter((c) => c.workspaceId === workspaceId);
   const wsTags = tags.filter((t) => t.workspaceId === workspaceId);
@@ -145,7 +151,7 @@ export const TagsCategoriesModal: React.FC<TagsCategoriesModalProps> = ({
                 {canManage && (
                   <button
                     type="button"
-                    onClick={() => onDeleteCategory(c.id)}
+                    onClick={() => setPendingDelete({ kind: 'category', id: c.id, name: c.name })}
                     className="p-2 rounded text-slate-400 hover:text-red-600 min-w-[40px] min-h-[40px] flex items-center justify-center"
                     title="Delete category"
                     aria-label={`Delete category ${c.name}`}
@@ -238,7 +244,7 @@ export const TagsCategoriesModal: React.FC<TagsCategoriesModalProps> = ({
                 {canManage && (
                   <button
                     type="button"
-                    onClick={() => onDeleteTag(t.id)}
+                    onClick={() => setPendingDelete({ kind: 'tag', id: t.id, name: t.name })}
                     className="p-2 rounded text-slate-400 hover:text-red-600 min-w-[40px] min-h-[40px] flex items-center justify-center"
                     title="Delete tag"
                     aria-label={`Delete tag ${t.name}`}
@@ -254,11 +260,45 @@ export const TagsCategoriesModal: React.FC<TagsCategoriesModalProps> = ({
     </div>
   );
 
+  const confirmModal = (
+    <ConfirmDialog
+      open={Boolean(pendingDelete)}
+      title={
+        pendingDelete?.kind === 'category'
+          ? `Delete category "${pendingDelete.name}"?`
+          : `Delete tag "#${pendingDelete?.name}"?`
+      }
+      description={
+        pendingDelete?.kind === 'category' ? (
+          <>
+            Items assigned to <strong>{pendingDelete.name}</strong> will have their category cleared.
+          </>
+        ) : (
+          <>
+            The tag <strong>#{pendingDelete?.name}</strong> will be removed from all items in this workspace.
+          </>
+        )
+      }
+      confirmLabel={pendingDelete?.kind === 'category' ? 'Delete Category' : 'Delete Tag'}
+      onCancel={() => setPendingDelete(null)}
+      onConfirm={() => {
+        if (!pendingDelete) return;
+        if (pendingDelete.kind === 'category') {
+          onDeleteCategory(pendingDelete.id);
+        } else {
+          onDeleteTag(pendingDelete.id);
+        }
+        setPendingDelete(null);
+      }}
+    />
+  );
+
   if (embedded) {
     return (
       <div className="bg-white dark:bg-slate-950 min-h-full">
         {header}
         {body}
+        {confirmModal}
       </div>
     );
   }
@@ -269,6 +309,7 @@ export const TagsCategoriesModal: React.FC<TagsCategoriesModalProps> = ({
         {header}
         {body}
       </div>
+      {confirmModal}
     </div>
   );
 };

@@ -19,6 +19,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { ConfirmDialog } from './ConfirmModal';
 import type { Category, Folder, ItemType, NoteItem, Workspace } from '../types';
 
 interface SidebarTreeProps {
@@ -32,6 +33,7 @@ interface SidebarTreeProps {
   canCreateWorkspace: boolean;
   onSelectWorkspace: (id: string) => void;
   onCreateWorkspace: (name: string, color: string) => void;
+  onDeleteWorkspace?: (id: string) => void;
   onSelectNote: (id: string) => void;
   onCreateFolder: (parentId: string | null, name: string) => void;
   onRenameFolder: (id: string, name: string) => void;
@@ -59,6 +61,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
   canCreateWorkspace,
   onSelectWorkspace,
   onCreateWorkspace,
+  onDeleteWorkspace,
   onSelectNote,
   onCreateFolder,
   onRenameFolder,
@@ -99,6 +102,11 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
 
   // Single three-dot context menu state: 'folder:<id>' | 'note:<id>' | null
   const [openItemMenu, setOpenItemMenu] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: 'note'; id: string; title: string; type: ItemType }
+    | { kind: 'folder'; id: string; name: string }
+    | null
+  >(null);
 
   // Close menus on outside click
   useEffect(() => {
@@ -212,9 +220,9 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
         key={note.id}
         draggable={canEdit}
         onDragStart={(e) => handleDragStartNote(e, note.id)}
-        style={{ paddingLeft: `${depth * 14 + (embedded ? 12 : 8)}px` }}
-        className={`group relative flex items-center justify-between gap-1.5 pr-1.5 rounded-lg transition-colors cursor-pointer ${
-          embedded ? 'py-2 text-sm min-h-[44px]' : 'py-1 text-xs min-h-[28px]'
+        style={{ paddingLeft: `${depth * 12 + (embedded ? 8 : 8)}px` }}
+        className={`group relative flex items-center justify-between gap-1 pr-1 rounded-md transition-colors cursor-pointer ${
+          embedded ? 'py-1 text-xs min-h-[34px]' : 'py-1 text-xs min-h-[28px]'
         } ${
           isActive
             ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-medium'
@@ -259,15 +267,15 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
                 e.stopPropagation();
                 setOpenItemMenu(isMenuOpen ? null : menuKey);
               }}
-              className={`rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-opacity ${
-                embedded ? 'p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center' : 'p-1'
+              className={`rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-opacity ${
+                embedded ? 'p-1.5 min-w-[30px] min-h-[30px] flex items-center justify-center' : 'p-1'
               } ${
                 isMenuOpen ? 'opacity-100 bg-slate-200/70 dark:bg-slate-700' : 'opacity-100 md:opacity-0 md:group-hover:opacity-100'
               }`}
               title="Item actions"
               aria-label="Item actions"
             >
-              <MoreHorizontal className={embedded ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
+              <MoreHorizontal className="w-3.5 h-3.5" />
             </button>
 
             {isMenuOpen && (
@@ -303,7 +311,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
                   type="button"
                   onClick={() => {
                     setOpenItemMenu(null);
-                    onDeleteNote(note.id);
+                    setPendingDelete({ kind: 'note', id: note.id, title: note.title, type: note.type });
                   }}
                   className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
                 >
@@ -342,9 +350,9 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
                 }}
                 onDragLeave={() => setDragOverTarget(null)}
                 onDrop={(e) => handleDropOnTarget(e, folder.id)}
-                style={{ paddingLeft: `${depth * 14 + (embedded ? 8 : 4)}px` }}
-                className={`group relative flex items-center justify-between gap-1.5 pr-1.5 rounded-lg transition-colors ${
-                  embedded ? 'py-2 text-sm min-h-[44px]' : 'py-1 text-xs min-h-[28px]'
+                style={{ paddingLeft: `${depth * 12 + (embedded ? 4 : 4)}px` }}
+                className={`group relative flex items-center justify-between gap-1 pr-1 rounded-md transition-colors ${
+                  embedded ? 'py-1 text-xs min-h-[34px]' : 'py-1 text-xs min-h-[28px]'
                 } ${
                   isDropOver
                     ? 'bg-blue-100 dark:bg-blue-900/50 ring-1 ring-blue-500'
@@ -399,15 +407,15 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
                         e.stopPropagation();
                         setOpenItemMenu(isMenuOpen ? null : menuKey);
                       }}
-                      className={`rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-opacity ${
-                        embedded ? 'p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center' : 'p-1'
+                      className={`rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-opacity ${
+                        embedded ? 'p-1.5 min-w-[30px] min-h-[30px] flex items-center justify-center' : 'p-1'
                       } ${
                         isMenuOpen ? 'opacity-100 bg-slate-200/70 dark:bg-slate-700' : 'opacity-100 md:opacity-0 md:group-hover:opacity-100'
                       }`}
                       title="Folder actions"
                       aria-label="Folder actions"
                     >
-                      <MoreHorizontal className={embedded ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
+                      <MoreHorizontal className="w-3.5 h-3.5" />
                     </button>
 
                     {isMenuOpen && (
@@ -478,7 +486,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
                           type="button"
                           onClick={() => {
                             setOpenItemMenu(null);
-                            onDeleteFolder(folder.id);
+                            setPendingDelete({ kind: 'folder', id: folder.id, name: folder.name });
                           }}
                           className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
                         >
@@ -538,7 +546,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
       <div
         className={
           embedded
-            ? 'px-4 pt-3 pb-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5 bg-white dark:bg-slate-950'
+            ? 'px-3 pt-2 pb-2 border-b border-slate-200 dark:border-slate-800 space-y-2 bg-white dark:bg-slate-950'
             : 'p-2.5 border-b border-slate-200 dark:border-slate-800 space-y-2'
         }
       >
@@ -658,6 +666,22 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
                       </button>
                     </>
                   )}
+                  {canEdit && onDeleteWorkspace && activeWorkspaceId && (
+                    <>
+                      {!canCreateWorkspace && <div className="my-1 border-t border-slate-100 dark:border-slate-800" />}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowCreateMenu(false);
+                          onDeleteWorkspace(activeWorkspaceId);
+                        }}
+                        className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete Workspace</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -711,26 +735,26 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
         )}
 
         {/* Concise 1-Row Search + Filter Toggle */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <div className="relative flex-1 min-w-0">
-            <Search className={`text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 ${embedded ? 'w-4 h-4' : 'w-3.5 h-3.5 left-2'}`} />
+            <Search className="text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={embedded ? 'Search folders, notes, canvases…' : 'Search…'}
               className={`w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 ${
-                embedded ? 'pl-9 pr-8 py-2.5 text-sm min-h-[44px]' : 'pl-7 pr-6 py-1 text-xs rounded-md dark:bg-slate-950'
+                embedded ? 'pl-8 pr-7 py-1.5 text-xs min-h-[36px]' : 'pl-7 pr-6 py-1 text-xs rounded-md dark:bg-slate-950'
               }`}
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
                 aria-label="Clear search"
               >
-                <X className={embedded ? 'w-4 h-4' : 'w-3 h-3'} />
+                <X className="w-3 h-3" />
               </button>
             )}
           </div>
@@ -738,7 +762,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
             type="button"
             onClick={() => setShowFilters((v) => !v)}
             className={`relative rounded-lg border transition-colors shrink-0 flex items-center justify-center ${
-              embedded ? 'min-w-[44px] min-h-[44px] px-3' : 'p-1.5 rounded-md text-xs'
+              embedded ? 'min-w-[36px] min-h-[36px] px-2' : 'p-1.5 rounded-md text-xs'
             } ${
               showFilters || hasActiveFilters
                 ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400'
@@ -747,7 +771,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
             title="Filter by type, category, or tag"
             aria-label="Toggle filters"
           >
-            <SlidersHorizontal className={embedded ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
+            <SlidersHorizontal className="w-3.5 h-3.5" />
           </button>
         </div>
 
@@ -820,7 +844,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
       </div>
 
       {/* Compact Explorer Header */}
-      <div className="px-2.5 pt-2 pb-1 flex items-center justify-between">
+      <div className={embedded ? 'px-2.5 pt-1.5 pb-0.5 flex items-center justify-between' : 'px-2.5 pt-2 pb-1 flex items-center justify-between'}>
         <span className="text-[11px] font-semibold text-slate-400">
           {isFiltering ? `Results (${filteredNotes.length})` : 'Explorer'}
         </span>
@@ -885,7 +909,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
       {/* Compact Hierarchical Folder & Note Tree */}
       <div
         className={`${
-          embedded ? 'px-2 pb-6 space-y-1' : 'flex-1 overflow-y-auto px-1.5 pb-6 space-y-0.5'
+          embedded ? 'px-1.5 pb-4 space-y-0' : 'flex-1 overflow-y-auto px-1.5 pb-6 space-y-0.5'
         } ${dragOverTarget === 'root' ? 'bg-blue-50/40 dark:bg-blue-950/20' : ''}`}
         onDragOver={(e) => {
           e.preventDefault();
@@ -904,6 +928,37 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
           renderFolderBranch(null, 0)
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title={
+          pendingDelete?.kind === 'folder'
+            ? `Delete folder "${pendingDelete.name}"?`
+            : `Delete ${pendingDelete?.type || 'item'}?`
+        }
+        description={
+          pendingDelete?.kind === 'folder' ? (
+            <>
+              Subfolders inside <strong>{pendingDelete.name}</strong> will also be removed. Notes inside will be moved to the workspace root.
+            </>
+          ) : (
+            <>
+              Are you sure you want to permanently delete <strong>{pendingDelete?.title}</strong>? This action cannot be undone.
+            </>
+          )
+        }
+        confirmLabel={pendingDelete?.kind === 'folder' ? 'Delete Folder' : 'Delete'}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          if (pendingDelete.kind === 'folder') {
+            onDeleteFolder(pendingDelete.id);
+          } else {
+            onDeleteNote(pendingDelete.id);
+          }
+          setPendingDelete(null);
+        }}
+      />
     </div>
   );
 };

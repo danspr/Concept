@@ -555,7 +555,7 @@ export const SketchCanvas: React.FC<SketchCanvasProps> = ({
   }, [isEditing, applyImportedScene]);
 
   return (
-    <div ref={wrapperRef} className="w-full h-full relative overflow-hidden">
+    <div ref={wrapperRef} data-allow-zoom="true" className="w-full h-full relative overflow-hidden">
       <Excalidraw
         excalidrawAPI={handleExcalidrawAPI}
         initialData={initialData}

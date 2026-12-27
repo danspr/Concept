@@ -196,12 +196,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   return (
     <div className="h-full flex flex-col">
       {/* Formatting & Layout Toolbar */}
-      <div className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center flex-wrap gap-1">
+      <div className="relative border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2 md:px-4 py-1 md:py-2 flex items-center justify-between gap-1 md:gap-2">
+        <div className="flex items-center flex-nowrap md:flex-wrap gap-0.5 md:gap-1 min-w-0 flex-1 overflow-x-auto md:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             type="button"
             onClick={() => insertSnippet('# ', '', 'Heading')}
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 md:p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             title="Heading 1"
           >
             <Heading1 className="w-4 h-4" />
@@ -209,7 +209,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           <button
             type="button"
             onClick={() => insertSnippet('## ', '', 'Section')}
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 md:p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             title="Heading 2"
           >
             <Heading2 className="w-4 h-4" />
@@ -217,7 +217,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           <button
             type="button"
             onClick={() => insertSnippet('**', '**', 'bold')}
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 md:p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             title="Bold"
           >
             <Bold className="w-4 h-4" />
@@ -225,7 +225,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           <button
             type="button"
             onClick={() => insertSnippet('*', '*', 'italic')}
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 md:p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             title="Italic"
           >
             <Italic className="w-4 h-4" />
@@ -233,7 +233,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           <button
             type="button"
             onClick={() => insertSnippet('- ', '', 'List item')}
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 md:p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             title="Bullet List"
           >
             <List className="w-4 h-4" />
@@ -241,7 +241,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           <button
             type="button"
             onClick={() => insertSnippet('- [ ] ', '', 'Task')}
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 md:p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             title="Checklist"
           >
             <ListChecks className="w-4 h-4" />
@@ -249,7 +249,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           <button
             type="button"
             onClick={() => insertSnippet('> ', '', 'Quote')}
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 md:p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             title="Blockquote"
           >
             <Quote className="w-4 h-4" />
@@ -257,7 +257,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           <button
             type="button"
             onClick={() => insertSnippet('```\n', '\n```', 'code')}
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 md:p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             title="Code Block"
           >
             <Code2 className="w-4 h-4" />
@@ -265,47 +265,48 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           <button
             type="button"
             onClick={() => insertSnippet('\n| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |\n')}
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 md:p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             title="Insert Table"
           >
             <Table2 className="w-4 h-4" />
           </button>
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowLinkPicker((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 whitespace-nowrap"
-              title="Insert Backlink"
-            >
-              <Link2 className="w-3.5 h-3.5" />
-              <span>Link Note</span>
-            </button>
-            {showLinkPicker && (
-              <div className="absolute left-0 top-full mt-1 z-30 w-64 max-h-60 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5">
-                <div className="px-2 py-1 text-[11px] font-medium text-slate-400">Insert [[Backlink]]</div>
-                {allNotes
-                  .filter((n) => n.id !== note.id)
-                  .map((target) => (
-                    <button
-                      key={target.id}
-                      type="button"
-                      onClick={() => {
-                        insertSnippet(`[[${target.title}]]`);
-                        setShowLinkPicker(false);
-                      }}
-                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
-                    >
-                      <span className="truncate">{target.title}</span>
-                      <span className="text-[10px] text-slate-400 capitalize shrink-0">{target.type}</span>
-                    </button>
-                  ))}
-              </div>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowLinkPicker((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-2 md:px-2.5 py-1.5 rounded-lg text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 whitespace-nowrap shrink-0"
+            title="Insert Backlink"
+            aria-label="Link Note"
+          >
+            <Link2 className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline">Link Note</span>
+          </button>
         </div>
 
-        {/* Editor Layout Switch */}
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+        {/* Backlink Picker (placed outside scroll row so it is never clipped on mobile) */}
+        {showLinkPicker && (
+          <div className="absolute left-2 md:left-4 right-2 md:right-auto top-full mt-1 z-30 md:w-64 max-h-60 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5">
+            <div className="px-2 py-1 text-[11px] font-medium text-slate-400">Insert [[Backlink]]</div>
+            {allNotes
+              .filter((n) => n.id !== note.id)
+              .map((target) => (
+                <button
+                  key={target.id}
+                  type="button"
+                  onClick={() => {
+                    insertSnippet(`[[${target.title}]]`);
+                    setShowLinkPicker(false);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
+                >
+                  <span className="truncate">{target.title}</span>
+                  <span className="text-[10px] text-slate-400 capitalize shrink-0">{target.type}</span>
+                </button>
+              ))}
+          </div>
+        )}
+
+        {/* Editor Layout Switch (desktop only; mobile uses Back button to return to Preview) */}
+        <div className="hidden md:flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 shrink-0">
           <button
             type="button"
             onClick={() => setEditLayout('write')}
@@ -316,12 +317,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             }`}
           >
             <PenLine className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Write</span>
+            <span>Write</span>
           </button>
           <button
             type="button"
             onClick={() => setEditLayout('split')}
-            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
               editLayout === 'split'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400'
@@ -340,32 +341,34 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             }`}
           >
             <Eye className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Preview</span>
+            <span>Preview</span>
           </button>
         </div>
       </div>
 
       {/* Write & Live Preview Panes */}
       <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2">
-        {(editLayout === 'write' || editLayout === 'split') && (
-          <div
-            className={`h-full flex flex-col border-slate-200 dark:border-slate-800 ${
-              editLayout === 'split' ? 'md:border-r' : 'md:col-span-2'
-            }`}
-          >
-            <textarea
-              ref={textareaRef}
-              value={note.content}
-              onChange={(e) => onChangeContent(e.target.value)}
-              placeholder="Write Markdown here… Link other notes with [[Note Title]]"
-              className="flex-1 w-full resize-none bg-transparent p-6 sm:p-8 font-mono text-sm leading-relaxed text-slate-800 dark:text-slate-200 focus:outline-none"
-            />
-          </div>
-        )}
+        <div
+          className={`h-full flex flex-col border-slate-200 dark:border-slate-800 ${
+            editLayout === 'split'
+              ? 'md:border-r'
+              : editLayout === 'write'
+              ? 'md:col-span-2'
+              : 'md:hidden'
+          }`}
+        >
+          <textarea
+            ref={textareaRef}
+            value={note.content}
+            onChange={(e) => onChangeContent(e.target.value)}
+            placeholder="Write Markdown here… Link other notes with [[Note Title]]"
+            className="flex-1 w-full resize-none bg-transparent p-4 md:p-6 sm:p-8 font-mono text-sm leading-relaxed text-slate-800 dark:text-slate-200 focus:outline-none"
+          />
+        </div>
         {(editLayout === 'preview' || editLayout === 'split') && (
           <div
-            className={`h-full overflow-y-auto p-6 sm:p-8 bg-slate-50/50 dark:bg-slate-950/40 ${
-              editLayout === 'preview' ? 'md:col-span-2' : 'hidden md:block'
+            className={`hidden md:block h-full overflow-y-auto p-6 sm:p-8 bg-slate-50/50 dark:bg-slate-950/40 ${
+              editLayout === 'preview' ? 'md:col-span-2' : ''
             }`}
           >
             {renderMarkdownBody()}

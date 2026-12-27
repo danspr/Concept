@@ -16,6 +16,7 @@ import {
   Plus,
   Shield,
   Sun,
+  Trash2,
   Upload,
   UserCog,
   X,
@@ -219,8 +220,10 @@ interface MobileWorkspacesViewProps {
   folders: Folder[];
   notes: NoteItem[];
   canCreateWorkspace: boolean;
+  canEdit: boolean;
   onSelectWorkspace: (id: string) => void;
   onCreateWorkspace: (name: string, color: string) => void;
+  onDeleteWorkspace: (id: string) => void;
 }
 
 export const MobileWorkspacesView: React.FC<MobileWorkspacesViewProps> = ({
@@ -229,8 +232,10 @@ export const MobileWorkspacesView: React.FC<MobileWorkspacesViewProps> = ({
   folders,
   notes,
   canCreateWorkspace,
+  canEdit,
   onSelectWorkspace,
   onCreateWorkspace,
+  onDeleteWorkspace,
 }) => {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [name, setName] = useState('');
@@ -324,11 +329,18 @@ export const MobileWorkspacesView: React.FC<MobileWorkspacesViewProps> = ({
             const folderCount = folders.filter((f) => f.workspaceId === ws.id).length;
             const itemCount = notes.filter((n) => n.workspaceId === ws.id).length;
             return (
-              <button
+              <div
                 key={ws.id}
-                type="button"
                 onClick={() => onSelectWorkspace(ws.id)}
-                className={`w-full px-4 py-3.5 min-h-[64px] flex items-center gap-3.5 text-left transition-colors active:bg-slate-100 dark:active:bg-slate-800/70 ${
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectWorkspace(ws.id);
+                  }
+                }}
+                className={`w-full px-4 py-3.5 min-h-[64px] flex items-center gap-3 text-left transition-colors active:bg-slate-100 dark:active:bg-slate-800/70 cursor-pointer ${
                   isActive ? 'bg-blue-50/70 dark:bg-blue-950/30' : 'bg-white dark:bg-slate-950'
                 }`}
               >
@@ -347,14 +359,30 @@ export const MobileWorkspacesView: React.FC<MobileWorkspacesViewProps> = ({
                     {itemCount === 1 ? 'item' : 'items'}
                   </p>
                 </div>
-                {isActive ? (
-                  <span className="w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
-                    <Check className="w-4 h-4" />
-                  </span>
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
-                )}
-              </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteWorkspace(ws.id);
+                      }}
+                      className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                      aria-label={`Delete workspace ${ws.name}`}
+                      title="Delete workspace"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                  {isActive ? (
+                    <span className="w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
+                      <Check className="w-4 h-4" />
+                    </span>
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+                  )}
+                </div>
+              </div>
             );
           })}
         </div>

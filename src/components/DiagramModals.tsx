@@ -17,6 +17,7 @@ import {
   type CustomShapeLibrary,
   type ShapeLibraryMeta,
 } from '../data/diagramLibraries';
+import { ConfirmDialog } from './ConfirmModal';
 
 export type ExportFormat = 'png' | 'jpeg' | 'webp' | 'svg' | 'xml' | 'html' | 'pdf';
 
@@ -288,6 +289,7 @@ export const DiagramLibrariesModal: React.FC<DiagramLibrariesModalProps> = ({
 }) => {
   const [newLibName, setNewLibName] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
+  const [pendingDeleteLib, setPendingDeleteLib] = useState<CustomShapeLibrary | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -466,9 +468,10 @@ export const DiagramLibrariesModal: React.FC<DiagramLibrariesModalProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onDeleteCustomLibrary(lib.id)}
+                      onClick={() => setPendingDeleteLib(lib)}
                       className="p-1 rounded text-slate-400 hover:text-rose-500 hover:bg-rose-500/10"
                       title="Delete custom library"
+                      aria-label={`Delete custom library ${lib.name}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -489,6 +492,19 @@ export const DiagramLibrariesModal: React.FC<DiagramLibrariesModalProps> = ({
           </button>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteLib)}
+        title={`Delete library "${pendingDeleteLib?.name || ''}"?`}
+        description="This custom shape library and its shapes will be removed from this diagram."
+        confirmLabel="Delete Library"
+        onCancel={() => setPendingDeleteLib(null)}
+        onConfirm={() => {
+          if (!pendingDeleteLib) return;
+          onDeleteCustomLibrary(pendingDeleteLib.id);
+          setPendingDeleteLib(null);
+        }}
+      />
     </div>
   );
 };

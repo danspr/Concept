@@ -4043,6 +4043,7 @@ export const DiagramEditor: React.FC<DiagramEditorProps> = ({
             )}
             <div
               ref={containerRef}
+              data-allow-zoom="true"
               tabIndex={0}
               style={canvasSurfaceStyle}
               className={`w-full h-full overflow-hidden outline-none ${

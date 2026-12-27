@@ -834,14 +834,105 @@ app.delete('/api/workspaces/:id', requireAuth, (req: AuthenticatedRequest, res) 
     res.status(400).json({ error: 'Cannot delete your last remaining workspace' });
     return;
   }
-  db.prepare('DELETE FROM workspaces WHERE id = ?').run(id);
+
+  const rawMode = req.body?.migrateMode;
+  const migrateMode: 'none' | 'all' | 'selected' =
+    rawMode === 'all' || rawMode === 'selected' ? rawMode : 'none';
+  const targetWorkspaceId =
+    typeof req.body?.targetWorkspaceId === 'string' ? req.body.targetWorkspaceId : '';
+  const selectedNoteIds: string[] = Array.isArray(req.body?.noteIds)
+    ? req.body.noteIds.filter((x: unknown): x is string => typeof x === 'string' && x.length > 0)
+    : [];
+
+  if (migrateMode !== 'none') {
+    if (!targetWorkspaceId || targetWorkspaceId === id || !assertWorkspaceOwner(targetWorkspaceId, req.user!.id)) {
+      res.status(400).json({ error: 'Please select a valid destination workspace' });
+      return;
+    }
+  }
+
   const now = new Date().toISOString();
+  let migratedCount = 0;
+
+  const deleteTx = db.transaction(() => {
+    const ensureTagsInTarget = (tagsJsonList: string[]) => {
+      const existingRows = db
+        .prepare('SELECT name FROM tags WHERE workspace_id = ?')
+        .all(targetWorkspaceId) as Array<{ name: string }>;
+      const existingSet = new Set(existingRows.map((r) => r.name));
+      const insertTag = db.prepare('INSERT INTO tags (id, workspace_id, name, created_at) VALUES (?, ?, ?, ?)');
+      for (const raw of tagsJsonList) {
+        try {
+          const parsed = JSON.parse(raw) as unknown;
+          if (Array.isArray(parsed)) {
+            for (const tag of parsed) {
+              if (typeof tag === 'string' && tag.trim() && !existingSet.has(tag)) {
+                existingSet.add(tag);
+                insertTag.run(crypto.randomUUID(), targetWorkspaceId, tag, now);
+              }
+            }
+          }
+        } catch {
+          // ignore malformed tags_json
+        }
+      }
+    };
+
+    if (migrateMode === 'all') {
+      const wsNotes = db
+        .prepare('SELECT id, tags_json FROM notes WHERE workspace_id = ?')
+        .all(id) as Array<{ id: string; tags_json: string }>;
+      ensureTagsInTarget(wsNotes.map((n) => n.tags_json));
+      db.prepare('UPDATE folders SET workspace_id = ?, updated_at = ? WHERE workspace_id = ?').run(
+        targetWorkspaceId,
+        now,
+        id
+      );
+      const upd = db
+        .prepare('UPDATE notes SET workspace_id = ?, category_id = NULL, updated_at = ? WHERE workspace_id = ?')
+        .run(targetWorkspaceId, now, id);
+      migratedCount = upd.changes;
+    } else if (migrateMode === 'selected' && selectedNoteIds.length > 0) {
+      const placeholders = selectedNoteIds.map(() => '?').join(',');
+      const targetNotes = db
+        .prepare(`SELECT id, tags_json FROM notes WHERE workspace_id = ? AND id IN (${placeholders})`)
+        .all(id, ...selectedNoteIds) as Array<{ id: string; tags_json: string }>;
+      ensureTagsInTarget(targetNotes.map((n) => n.tags_json));
+      if (targetNotes.length > 0) {
+        const validIds = targetNotes.map((n) => n.id);
+        const validPh = validIds.map(() => '?').join(',');
+        const upd = db
+          .prepare(
+            `UPDATE notes SET workspace_id = ?, folder_id = NULL, category_id = NULL, updated_at = ? WHERE workspace_id = ? AND id IN (${validPh})`
+          )
+          .run(targetWorkspaceId, now, id, ...validIds);
+        migratedCount = upd.changes;
+      }
+    }
+
+    db.prepare('DELETE FROM workspaces WHERE id = ?').run(id);
+  });
+
+  deleteTx();
+
   broadcastToUser(
     req.user!.id,
-    { type: 'workspace:deleted', payload: { id }, originClientId: req.get('X-Client-Id'), timestamp: now },
+    {
+      type: 'workspace:deleted',
+      payload: { id, targetWorkspaceId: migrateMode !== 'none' ? targetWorkspaceId : undefined, migratedCount },
+      originClientId: req.get('X-Client-Id'),
+      timestamp: now,
+    },
     req.get('X-Client-Id')
   );
-  res.json({ ok: true });
+  if (migratedCount > 0) {
+    broadcastToUser(
+      req.user!.id,
+      { type: 'tag:updated', payload: { workspaceId: targetWorkspaceId }, originClientId: req.get('X-Client-Id'), timestamp: now },
+      req.get('X-Client-Id')
+    );
+  }
+  res.json({ ok: true, migratedCount });
 });
 
 // ---------- FOLDERS ----------
