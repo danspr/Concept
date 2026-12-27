@@ -1,0 +1,169 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle architectural dot grid for Canvas & Diagram editors */
+.kerno-dot-grid {
+  background-image: radial-gradient(circle, rgba(148, 163, 184, 0.35) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.dark .kerno-dot-grid {
+  background-image: radial-gradient(circle, rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Draw.io style architectural graph grid (minor + major lines) */
+.drawio-paper-grid {
+  --drawio-grid: 10px;
+  --drawio-major: calc(var(--drawio-grid) * 4);
+  --drawio-grid-x: 0px;
+  --drawio-grid-y: 0px;
+  --drawio-grid-minor: rgba(148, 163, 184, 0.1);
+  --drawio-grid-major: rgba(148, 163, 184, 0.24);
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(to right, var(--drawio-grid-major) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--drawio-grid-major) 1px, transparent 1px),
+    linear-gradient(to right, var(--drawio-grid-minor) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--drawio-grid-minor) 1px, transparent 1px);
+  background-size:
+    var(--drawio-major) var(--drawio-major),
+    var(--drawio-major) var(--drawio-major),
+    var(--drawio-grid) var(--drawio-grid),
+    var(--drawio-grid) var(--drawio-grid);
+  background-position:
+    var(--drawio-grid-x) var(--drawio-grid-y),
+    var(--drawio-grid-x) var(--drawio-grid-y),
+    var(--drawio-grid-x) var(--drawio-grid-y),
+    var(--drawio-grid-x) var(--drawio-grid-y);
+}
+
+.dark .drawio-paper-grid {
+  --drawio-grid-minor: rgba(255, 255, 255, 0.035);
+  --drawio-grid-major: rgba(255, 255, 255, 0.09);
+  background-color: #18191b;
+}
+
+/* Markdown prose formatting */
+.kerno-prose {
+  line-height: 1.7;
+  max-width: 72ch;
+}
+.kerno-prose h1 {
+  font-family: var(--font-display);
+  font-size: 1.875em;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin-top: 0;
+  margin-bottom: 1em;
+  text-wrap: balance;
+}
+.kerno-prose h2 {
+  font-family: var(--font-display);
+  font-size: 1.35em;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-top: 1.75em;
+  margin-bottom: 0.65em;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+}
+.kerno-prose h3 {
+  font-family: var(--font-display);
+  font-size: 1.1em;
+  font-weight: 600;
+  margin-top: 1.4em;
+  margin-bottom: 0.45em;
+}
+.kerno-prose p {
+  margin-bottom: 1em;
+}
+.kerno-prose ul, .kerno-prose ol {
+  margin-bottom: 1em;
+  padding-left: 1.5em;
+}
+.kerno-prose ul {
+  list-style-type: disc;
+}
+.kerno-prose ol {
+  list-style-type: decimal;
+}
+.kerno-prose li {
+  margin-bottom: 0.35em;
+}
+.kerno-prose blockquote {
+  padding: 0.75em 1em;
+  margin: 1.25em 0;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 0.75rem;
+  background-color: rgba(148, 163, 184, 0.08);
+}
+.kerno-prose pre {
+  padding: 1em;
+  border-radius: 0.75rem;
+  overflow-x: auto;
+  margin: 1.25em 0;
+  font-size: 0.875em;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background-color: rgba(15, 23, 42, 0.05);
+}
+.dark .kerno-prose pre {
+  background-color: rgba(15, 23, 42, 0.65);
+}
+.kerno-prose code {
+  font-size: 0.875em;
+  padding: 0.15em 0.35em;
+  border-radius: 0.35rem;
+  background-color: rgba(148, 163, 184, 0.16);
+}
+.kerno-prose pre code {
+  padding: 0;
+  background: transparent;
+}
+.kerno-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.25em 0;
+  font-size: 0.9em;
+}
+.kerno-prose th, .kerno-prose td {
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
+.kerno-prose th {
+  font-weight: 600;
+  background-color: rgba(148, 163, 184, 0.1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
