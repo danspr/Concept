@@ -18,7 +18,7 @@ export default defineConfig(() => {
           name: 'Concept — Notes, Canvas & Diagrams',
           short_name: 'Concept',
           description: 'Offline-ready workspace for Markdown notes, hand-drawn canvases, and structured diagrams with real-time sync.',
-          theme_color: '#0f172a',
+          theme_color: '#f3f0e8',
           background_color: '#f8fafc',
           display: 'standalone',
           start_url: '/',
@@ -46,7 +46,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/excalidraw-assets/fonts/Xiaolai/**'],
+          globIgnores: ['**/excalidraw-assets/fonts/Xiaolai/**', '**/assets/aistudio/**'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/ws/],

@@ -3,61 +3,14 @@ import { Download, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../lib/usePWAInstall';
 
 export const ConceptMark: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => (
-  <svg viewBox="0 0 512 512" fill="none" className={className} aria-hidden="true">
-    <defs>
-      <linearGradient id="cm-bg-dark" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#071024" />
-        <stop offset="100%" stopColor="#0B193D" />
-      </linearGradient>
-      <linearGradient id="cm-bg-blue" x1="160" y1="180" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#1E3A8A" />
-        <stop offset="100%" stopColor="#2563EB" />
-      </linearGradient>
-      <linearGradient id="cm-cyan" x1="120" y1="190" x2="380" y2="390" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#7DD3FC" />
-        <stop offset="55%" stopColor="#38BDF8" />
-        <stop offset="100%" stopColor="#0EA5E9" />
-      </linearGradient>
-      <radialGradient id="cm-glow" cx="50%" cy="50%" r="50%">
-        <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.7" />
-        <stop offset="100%" stopColor="#38BDF8" stopOpacity="0" />
-      </radialGradient>
-      <clipPath id="cm-clip">
-        <rect width="512" height="512" rx="112" />
-      </clipPath>
-    </defs>
-    <g clipPath="url(#cm-clip)">
-      <rect width="512" height="512" fill="url(#cm-bg-dark)" />
-      <polygon points="512,0 512,512 0,512" fill="url(#cm-bg-blue)" />
-      <circle cx="256" cy="256" r="46" fill="url(#cm-glow)" />
-      <path
-        d="M362 222C348 168 306 138 256 138C188 138 138 190 138 256"
-        stroke="#FFFFFF"
-        strokeWidth="34"
-        strokeLinecap="round"
-      />
-      <path
-        d="M144 256C144 322 194 374 260 374C308 374 348 346 364 300"
-        stroke="url(#cm-cyan)"
-        strokeWidth="36"
-        strokeLinecap="round"
-      />
-      <path
-        d="M322 214C308 190 284 178 256 178C212 178 182 212 182 256C182 300 212 334 256 334C284 334 308 322 322 298"
-        stroke="#38BDF8"
-        strokeWidth="30"
-        strokeLinecap="round"
-      />
-      <path
-        d="M196 202C186 218 182 236 182 256C182 276 186 294 196 310"
-        stroke="#0284C7"
-        strokeOpacity="0.45"
-        strokeWidth="10"
-        strokeLinecap="round"
-      />
-      <circle cx="256" cy="256" r="18" fill="#FFFFFF" />
-    </g>
-  </svg>
+  <img
+    src="/pwa-192x192.png"
+    alt=""
+    aria-hidden="true"
+    draggable={false}
+    referrerPolicy="no-referrer"
+    className={`${className} object-contain select-none shrink-0 drop-shadow-[0_1px_2px_rgba(15,23,42,0.12)]`}
+  />
 );
 
 export const BlueprintMark = ConceptMark;
