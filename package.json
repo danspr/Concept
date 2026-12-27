@@ -44,5 +44,10 @@
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
     "@types/express": "^4.17.21"
+  },
+  "overrides": {
+    "@excalidraw/excalidraw": {
+      "@radix-ui/react-tabs": "^1.2.8"
+    }
   }
 }
