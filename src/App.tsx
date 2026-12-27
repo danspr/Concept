@@ -863,7 +863,7 @@ export default function App() {
 
   if (!authChecked) {
     return (
-      <div className="h-[100dvh] flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-500 safe-top safe-bottom">
+      <div className="h-[100dvh] flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-500 safe-top">
         <div className="flex items-center gap-3">
           <ConceptMark className="w-7 h-7 animate-pulse" />
           <span className="text-sm font-medium">Loading Concept…</span>
@@ -1321,7 +1321,7 @@ export default function App() {
         <div
           className={`md:hidden flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-slate-950 ${
             isMobileFixedDoc ? 'overflow-hidden' : 'overflow-y-auto overscroll-contain'
-          } ${isFullScreen ? 'safe-bottom' : 'safe-main-pb'}`}
+          } ${isFullScreen ? 'pb-0' : 'pb-20'}`}
         >
           {mobileView === 'explorer' && (
             <SidebarTree
@@ -2381,7 +2381,7 @@ export default function App() {
       {!isFullScreen && (
         <nav
           aria-label="Mobile main menu"
-          className="md:hidden fixed bottom-0 left-0 right-0 z-40 safe-bottom-nav bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 items-center"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 items-center px-1"
         >
           <button
             type="button"
@@ -2477,9 +2477,7 @@ export default function App() {
         <div
           role="status"
           className={`fixed ${
-            isFullScreen
-              ? 'bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] right-4'
-              : 'bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] md:bottom-5 right-4 md:right-5'
+            isFullScreen ? 'bottom-16 right-4' : 'bottom-20 md:bottom-5 right-4 md:right-5'
           } z-50 flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-medium shadow-lg border ${
             toast.tone === 'warn'
               ? 'bg-amber-600 text-white border-amber-500'

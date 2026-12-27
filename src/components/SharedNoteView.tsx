@@ -124,7 +124,7 @@ export const SharedNoteView: React.FC<SharedNoteViewProps> = ({ token, onExit })
   const isVisualFull = isCanFullscreen && isVisualFullScreen;
 
   return (
-    <div className="h-[100dvh] safe-bottom flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="h-[100dvh] flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <header
         className={`${
           isVisualFull ? 'safe-shared-header-fs px-3 sm:px-4' : 'safe-shared-header px-4 sm:px-6 pb-3'

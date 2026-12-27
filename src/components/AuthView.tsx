@@ -83,7 +83,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
   };
 
   return (
-    <div className="min-h-[100dvh] safe-bottom bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+    <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
       <header className="w-full max-w-6xl mx-auto px-5 sm:px-6 pb-4 sm:pb-5 safe-auth-header flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 sm:gap-3">
           <ConceptMark className="w-7 h-7 sm:w-8 sm:h-8" />

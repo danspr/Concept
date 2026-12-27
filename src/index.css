@@ -39,10 +39,6 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
-.safe-bottom {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-
 .safe-pt-header {
   height: calc(3rem + env(safe-area-inset-top, 0px));
   padding-top: env(safe-area-inset-top, 0px);
@@ -57,17 +53,6 @@
     padding-left: 1.25rem;
     padding-right: 1.25rem;
   }
-}
-
-.safe-bottom-nav {
-  height: calc(4rem + env(safe-area-inset-bottom, 0px));
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  padding-left: max(0.25rem, env(safe-area-inset-left, 0px));
-  padding-right: max(0.25rem, env(safe-area-inset-right, 0px));
-}
-
-.safe-main-pb {
-  padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
 }
 
 .safe-doc-header-fs {
