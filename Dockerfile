@@ -6,8 +6,8 @@ WORKDIR /app
 # Install native toolchain required to compile better-sqlite3 on Alpine
 RUN apk add --no-cache python3 make g++
 
-COPY package*.json ./
-RUN npm ci
+COPY package.json ./
+RUN npm install --no-audit --no-fund
 
 COPY . .
 
