@@ -600,7 +600,7 @@ export const MobileCreateSheet: React.FC<MobileCreateSheetProps> = ({
         className="fixed inset-0 bg-black/50 backdrop-blur-xs"
         onClick={handleClose}
       />
-      <div className="relative z-10 w-full rounded-t-2xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shadow-2xl pb-6 pt-2">
+      <div className="relative z-10 w-full rounded-t-2xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shadow-2xl pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] pt-2">
         <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mb-3" />
         <div className="px-4 pb-2 flex items-center justify-between">
           <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
