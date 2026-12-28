@@ -74,6 +74,41 @@ function extractShareTokenFromUrl(): string | null {
   return match ? match[1] : null;
 }
 
+const LAST_OPENED_KEY_PREFIX = 'kerno_last_opened_';
+
+interface LastOpenedState {
+  workspaceId: string;
+  noteId: string | null;
+}
+
+function readLastOpened(userId: string): LastOpenedState | null {
+  try {
+    const raw = localStorage.getItem(`${LAST_OPENED_KEY_PREFIX}${userId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastOpenedState>;
+    if (typeof parsed.workspaceId === 'string' && parsed.workspaceId) {
+      return {
+        workspaceId: parsed.workspaceId,
+        noteId: typeof parsed.noteId === 'string' && parsed.noteId ? parsed.noteId : null,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function saveLastOpened(userId: string, workspaceId: string, noteId: string | null): void {
+  try {
+    localStorage.setItem(
+      `${LAST_OPENED_KEY_PREFIX}${userId}`,
+      JSON.stringify({ workspaceId, noteId })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export default function App() {
   const [shareToken, setShareToken] = useState<string | null>(() => extractShareTokenFromUrl());
   const isOnline = useOnlineStatus();
@@ -151,6 +186,7 @@ export default function App() {
   const saveTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastLocalEditRef = useRef<number>(0);
+  const restoredUserRef = useRef<string | null>(null);
   const metaPopoverRef = useRef<HTMLDivElement | null>(null);
   const optionsMenuRef = useRef<HTMLDivElement | null>(null);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -174,19 +210,49 @@ export default function App() {
     saveOfflineSnapshot(user.id, { workspaces, folders, notes, categories, tags });
   }, [user, workspaces, folders, notes, categories, tags]);
 
-  const applySnapshot = useCallback((snap: WorkspaceSnapshot) => {
+  // Persist last opened workspace and note per user
+  useEffect(() => {
+    if (!user || !activeWorkspaceId) return;
+    if (restoredUserRef.current !== user.id) return;
+    saveLastOpened(user.id, activeWorkspaceId, activeNoteId);
+  }, [user, activeWorkspaceId, activeNoteId]);
+
+  const applySnapshot = useCallback((snap: WorkspaceSnapshot, userId?: string) => {
     setWorkspaces(snap.workspaces);
     setFolders(snap.folders);
     setNotes(snap.notes);
     setCategories(snap.categories);
     setTags(snap.tags);
+
+    if (userId && restoredUserRef.current !== userId) {
+      restoredUserRef.current = userId;
+      const saved = readLastOpened(userId);
+      if (saved && snap.workspaces.some((w) => w.id === saved.workspaceId)) {
+        setActiveWorkspaceId(saved.workspaceId);
+        const restoredNote = saved.noteId
+          ? snap.notes.find((n) => n.id === saved.noteId && n.workspaceId === saved.workspaceId)
+          : null;
+        setActiveNoteId(restoredNote?.id || null);
+        if (restoredNote) {
+          setMobileView('doc');
+        }
+        return;
+      }
+      const initialWsId = snap.workspaces[0]?.id || '';
+      setActiveWorkspaceId(initialWsId);
+      const initialNote = snap.notes.find((n) => n.workspaceId === initialWsId) || null;
+      setActiveNoteId(initialNote?.id || null);
+      return;
+    }
+
     setActiveWorkspaceId((prev) => {
       if (prev && snap.workspaces.some((w) => w.id === prev)) return prev;
       return snap.workspaces[0]?.id || '';
     });
     setActiveNoteId((prev) => {
-      if (prev && snap.notes.some((n) => n.id === prev)) return prev;
-      return snap.notes[0]?.id || null;
+      if (prev === null) return null;
+      if (snap.notes.some((n) => n.id === prev)) return prev;
+      return null;
     });
   }, []);
 
@@ -194,12 +260,12 @@ export default function App() {
     async (userId: string) => {
       try {
         const snap = await apiFetch<WorkspaceSnapshot>('/api/sync/snapshot');
-        applySnapshot(snap);
+        applySnapshot(snap, userId);
         await saveOfflineSnapshot(userId, snap);
       } catch {
         const cached = await loadOfflineSnapshot(userId);
         if (cached) {
-          applySnapshot(cached);
+          applySnapshot(cached, userId);
           showNotification('Loaded cached offline workspace', 'warn');
         }
       }
@@ -278,7 +344,7 @@ export default function App() {
             const cachedUser = JSON.parse(cachedUserRaw) as User;
             setUser(cachedUser);
             const snap = await loadOfflineSnapshot(cachedUser.id);
-            if (snap) applySnapshot(snap);
+            if (snap) applySnapshot(snap, cachedUser.id);
           }
         } else if (err instanceof ApiError && err.status === 401) {
           localStorage.removeItem('kerno_last_user');
@@ -437,6 +503,24 @@ export default function App() {
     });
     setMobileProfileSubView(null);
   }, []);
+
+  const handleSelectWorkspace = useCallback(
+    (wsId: string) => {
+      if (wsId === activeWorkspaceId) {
+        setShowMigrationPage(false);
+        setExplorerDrawerOpen(false);
+        return;
+      }
+      setActiveWorkspaceId(wsId);
+      setActiveNoteId(null);
+      setIsEditing(false);
+      setIsVisualFullScreen(false);
+      setShowMigrationPage(false);
+      setShowMetaPopover(false);
+      setExplorerDrawerOpen(false);
+    },
+    [activeWorkspaceId]
+  );
 
   // Workspace, Folder, Note actions
   const handleCreateWorkspace = async (name: string, color: string) => {
@@ -898,10 +982,12 @@ export default function App() {
       // ignore
     }
     localStorage.removeItem('kerno_last_user');
+    restoredUserRef.current = null;
     setUser(null);
     setWorkspaces([]);
     setFolders([]);
     setNotes([]);
+    setActiveWorkspaceId('');
     setActiveNoteId(null);
     setShowMigrationPage(false);
     setMobileProfileSubView(null);
@@ -1318,13 +1404,7 @@ export default function App() {
                 activeNoteId={activeNoteId}
                 canEdit={canEditWorkspace}
                 canCreateWorkspace={user.role === 'admin' || user.permissions.canCreateWorkspace}
-                onSelectWorkspace={(wsId) => {
-                  setActiveWorkspaceId(wsId);
-                  const first = notes.find((n) => n.workspaceId === wsId);
-                  setActiveNoteId(first?.id || null);
-                  setIsEditing(false);
-                  setIsVisualFullScreen(false);
-                }}
+                onSelectWorkspace={handleSelectWorkspace}
                 onCreateWorkspace={handleCreateWorkspace}
                 onDeleteWorkspace={(wsId) =>
                   setWorkspaceToDelete(workspaces.find((w) => w.id === wsId) || null)
@@ -1467,13 +1547,7 @@ export default function App() {
                   activeNoteId={activeNoteId}
                   canEdit={canEditWorkspace}
                   canCreateWorkspace={user.role === 'admin' || user.permissions.canCreateWorkspace}
-                  onSelectWorkspace={(wsId) => {
-                    setActiveWorkspaceId(wsId);
-                    const first = notes.find((n) => n.workspaceId === wsId);
-                    setActiveNoteId(first?.id || null);
-                    setIsEditing(false);
-                    setIsVisualFullScreen(false);
-                  }}
+                  onSelectWorkspace={handleSelectWorkspace}
                   onCreateWorkspace={handleCreateWorkspace}
                   onDeleteWorkspace={(wsId) => {
                     setExplorerDrawerOpen(false);
@@ -1518,13 +1592,7 @@ export default function App() {
               activeNoteId={activeNoteId}
               canEdit={canEditWorkspace}
               canCreateWorkspace={user.role === 'admin' || user.permissions.canCreateWorkspace}
-              onSelectWorkspace={(wsId) => {
-                setActiveWorkspaceId(wsId);
-                const first = notes.find((n) => n.workspaceId === wsId);
-                setActiveNoteId(first?.id || null);
-                setIsEditing(false);
-                setIsVisualFullScreen(false);
-              }}
+              onSelectWorkspace={handleSelectWorkspace}
               onCreateWorkspace={handleCreateWorkspace}
               onDeleteWorkspace={(wsId) =>
                 setWorkspaceToDelete(workspaces.find((w) => w.id === wsId) || null)
@@ -1566,11 +1634,7 @@ export default function App() {
               canCreateWorkspace={user.role === 'admin' || user.permissions.canCreateWorkspace}
               canEdit={canEditWorkspace}
               onSelectWorkspace={(wsId) => {
-                setActiveWorkspaceId(wsId);
-                const first = notes.find((n) => n.workspaceId === wsId);
-                setActiveNoteId(first?.id || null);
-                setIsEditing(false);
-                setIsVisualFullScreen(false);
+                handleSelectWorkspace(wsId);
                 setMobileView('notes');
               }}
               onCreateWorkspace={(name, color) => {
