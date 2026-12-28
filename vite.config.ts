@@ -18,7 +18,7 @@ export default defineConfig(() => {
           name: 'Concept — Notes, Canvas & Diagrams',
           short_name: 'Concept',
           description: 'Offline-ready workspace for Markdown notes, hand-drawn canvases, and structured diagrams with real-time sync.',
-          theme_color: '#f3f0e8',
+          theme_color: '#ffffff',
           background_color: '#f8fafc',
           display: 'standalone',
           start_url: '/',

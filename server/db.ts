@@ -114,10 +114,25 @@ export function initDatabase(): void {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS migrations (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      source TEXT NOT NULL CHECK(source IN ('notion', 'onenote')),
+      workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+      workspace_name TEXT NOT NULL,
+      file_name TEXT NOT NULL DEFAULT '',
+      folders_created INTEGER NOT NULL DEFAULT 0,
+      notes_imported INTEGER NOT NULL DEFAULT 0,
+      notes_skipped INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL CHECK(status IN ('completed', 'partial', 'failed')),
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash);
     CREATE INDEX IF NOT EXISTS idx_folders_ws ON folders(workspace_id);
     CREATE INDEX IF NOT EXISTS idx_notes_ws ON notes(workspace_id);
     CREATE INDEX IF NOT EXISTS idx_share_token ON share_links(token);
+    CREATE INDEX IF NOT EXISTS idx_migrations_user ON migrations(user_id, created_at DESC);
   `);
 }
 

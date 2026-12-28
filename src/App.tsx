@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Eye,
   FileText,
+  FolderInput,
   FolderOpen,
   Hash,
   Info,
@@ -40,6 +41,7 @@ import { ImportModal } from './components/ImportModal';
 import { ItemPropertiesModal } from './components/ItemPropertiesModal';
 import { ConceptMark, OfflineIndicator, PWAInstallButton } from './components/KernoMark';
 import { MarkdownEditor } from './components/MarkdownEditor';
+import { MigrationPage } from './components/MigrationPage';
 import {
   MobileCreateSheet,
   MobileNotesView,
@@ -105,6 +107,7 @@ export default function App() {
   const [showShareModal, setShowShareModal] = useState<'active' | 'all' | null>(null);
   const [showTagsModal, setShowTagsModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showMigrationPage, setShowMigrationPage] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showOptionsMenu, setShowOptionsMenu] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
@@ -118,7 +121,7 @@ export default function App() {
   const [mobileView, setMobileView] = useState<'doc' | 'explorer' | 'notes' | 'workspaces' | 'profile'>('notes');
   const [mobileDocReturnView, setMobileDocReturnView] = useState<'explorer' | 'notes'>('notes');
   const [mobileProfileSubView, setMobileProfileSubView] = useState<
-    null | 'change-profile' | 'change-password' | 'tags' | 'links' | 'admin'
+    null | 'change-profile' | 'change-password' | 'tags' | 'links' | 'migrate' | 'admin'
   >(null);
   const [showMobileCreateSheet, setShowMobileCreateSheet] = useState(false);
   const [noteFontSize, setNoteFontSize] = useState<number>(() => {
@@ -424,6 +427,7 @@ export default function App() {
     setIsEditing(false); // Preview mode by default
     setIsVisualFullScreen(false);
     setShowMetaPopover(false);
+    setShowMigrationPage(false);
     setExplorerDrawerOpen(false);
     setMobileView((prev) => {
       if (prev === 'explorer' || prev === 'notes') {
@@ -740,6 +744,8 @@ export default function App() {
     setFolders([]);
     setNotes([]);
     setActiveNoteId(null);
+    setShowMigrationPage(false);
+    setMobileProfileSubView(null);
   };
 
   const isFullScreen = Boolean(activeNote) && isVisualFullScreen;
@@ -989,6 +995,20 @@ export default function App() {
                   >
                     <Link2 className="w-4 h-4 text-slate-400 shrink-0" />
                     <span>Links</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowOptionsMenu(false);
+                      setIsVisualFullScreen(false);
+                      setShowMigrationPage(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <FolderInput className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span>Migrate Data</span>
                   </button>
 
                   {user.isLocalAdmin && (
@@ -1409,6 +1429,7 @@ export default function App() {
                   onOpenChangePassword={() => setMobileProfileSubView('change-password')}
                   onOpenTags={() => setMobileProfileSubView('tags')}
                   onOpenLinks={() => setMobileProfileSubView('links')}
+                  onOpenMigrate={() => setMobileProfileSubView('migrate')}
                   onOpenAdmin={() => setMobileProfileSubView('admin')}
                   onLogout={() => void handleLogout()}
                 />
@@ -1472,6 +1493,29 @@ export default function App() {
                   note={null}
                   canSharePublic={user.role === 'admin' || user.permissions.canSharePublic}
                   onClose={() => setMobileProfileSubView(null)}
+                />
+              )}
+
+              {mobileProfileSubView === 'migrate' && (
+                <MigrationPage
+                  embedded
+                  user={user}
+                  workspaces={workspaces}
+                  activeWorkspaceId={activeWorkspaceId}
+                  onClose={() => setMobileProfileSubView(null)}
+                  onMigrationComplete={async ({ workspaceId, firstNoteId, openWorkspace }) => {
+                    if (openWorkspace) {
+                      setActiveWorkspaceId(workspaceId);
+                      setActiveNoteId(firstNoteId);
+                      setIsEditing(false);
+                      setIsVisualFullScreen(false);
+                      setMobileProfileSubView(null);
+                      setMobileView(firstNoteId ? 'doc' : 'notes');
+                      return;
+                    }
+                    await fetchSnapshot(user.id);
+                    showNotification('Migration completed');
+                  }}
                 />
               )}
 
@@ -1713,7 +1757,26 @@ export default function App() {
 
         {/* Desktop Active Item Viewport */}
         <main className="hidden md:flex flex-1 min-w-0 flex-col bg-white dark:bg-slate-950">
-          {!activeNote ? (
+          {showMigrationPage ? (
+            <MigrationPage
+              user={user}
+              workspaces={workspaces}
+              activeWorkspaceId={activeWorkspaceId}
+              onClose={() => setShowMigrationPage(false)}
+              onMigrationComplete={async ({ workspaceId, firstNoteId, openWorkspace }) => {
+                if (openWorkspace) {
+                  setActiveWorkspaceId(workspaceId);
+                  setActiveNoteId(firstNoteId);
+                  setIsEditing(false);
+                  setIsVisualFullScreen(false);
+                  setShowMigrationPage(false);
+                  return;
+                }
+                await fetchSnapshot(user.id);
+                showNotification('Migration completed');
+              }}
+            />
+          ) : !activeNote ? (
             <div className="flex-1 flex items-center justify-center p-6 text-center">
               <div className="max-w-sm space-y-4">
                 <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">

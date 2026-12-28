@@ -1460,6 +1460,388 @@ function mapShareRow(r: {
   };
 }
 
+// ---------- MIGRATIONS (Notion & OneNote, per-user isolated) ----------
+
+interface DbMigrationRow {
+  id: string;
+  user_id: string;
+  source: 'notion' | 'onenote';
+  workspace_id: string | null;
+  workspace_name: string;
+  file_name: string;
+  folders_created: number;
+  notes_imported: number;
+  notes_skipped: number;
+  status: 'completed' | 'partial' | 'failed';
+  created_at: string;
+}
+
+function mapMigrationRow(r: DbMigrationRow) {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    source: r.source,
+    workspaceId: r.workspace_id,
+    workspaceName: r.workspace_name,
+    fileName: r.file_name,
+    foldersCreated: r.folders_created,
+    notesImported: r.notes_imported,
+    notesSkipped: r.notes_skipped,
+    status: r.status,
+    createdAt: r.created_at,
+  };
+}
+
+app.get('/api/migrations', requireAuth, (req: AuthenticatedRequest, res) => {
+  const rows = db
+    .prepare(
+      `SELECT * FROM migrations
+       WHERE user_id = ?
+       ORDER BY created_at DESC
+       LIMIT 50`
+    )
+    .all(req.user!.id) as DbMigrationRow[];
+
+  res.json({ migrations: rows.map(mapMigrationRow) });
+});
+
+app.post('/api/migrations/import', requireAuth, (req: AuthenticatedRequest, res) => {
+  if (req.user!.role === 'viewer') {
+    res.status(403).json({ error: 'Viewers cannot import or migrate notes' });
+    return;
+  }
+
+  const rawSource = req.body?.source;
+  const source: 'notion' | 'onenote' | null =
+    rawSource === 'notion' || rawSource === 'onenote' ? rawSource : null;
+  if (!source) {
+    res.status(400).json({ error: 'Source must be either "notion" or "onenote"' });
+    return;
+  }
+
+  const rawNotes = req.body?.notes;
+  if (!Array.isArray(rawNotes) || rawNotes.length === 0) {
+    res.status(400).json({ error: 'At least one page is required to migrate' });
+    return;
+  }
+  if (rawNotes.length > 250) {
+    res.status(400).json({ error: 'Maximum 250 pages can be imported per batch' });
+    return;
+  }
+
+  const targetMode = req.body?.targetMode === 'existing' ? 'existing' : 'new';
+  const targetWorkspaceId =
+    typeof req.body?.targetWorkspaceId === 'string' ? req.body.targetWorkspaceId.trim() : '';
+  const newWorkspaceName =
+    typeof req.body?.newWorkspaceName === 'string' ? req.body.newWorkspaceName.trim().slice(0, 80) : '';
+  const newWorkspaceColor =
+    typeof req.body?.newWorkspaceColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(req.body.newWorkspaceColor)
+      ? req.body.newWorkspaceColor
+      : source === 'notion'
+      ? '#475569'
+      : '#2563EB';
+  const fileName =
+    typeof req.body?.fileName === 'string' ? req.body.fileName.trim().slice(0, 140) : '';
+  const skippedCount =
+    typeof req.body?.skippedCount === 'number' && Number.isFinite(req.body.skippedCount)
+      ? Math.max(0, Math.min(10000, Math.floor(req.body.skippedCount)))
+      : 0;
+  const rootFolderRaw =
+    typeof req.body?.rootFolderName === 'string' ? req.body.rootFolderName.trim().slice(0, 64) : '';
+  const preserveFolders = req.body?.preserveFolders !== false;
+
+  const sanitizeSegment = (seg: string): string => {
+    const cleaned = seg.replace(/[\0\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!cleaned || cleaned === '.' || cleaned === '..') return '';
+    return cleaned.slice(0, 64);
+  };
+
+  let createdWorkspace: {
+    id: string;
+    ownerId: string;
+    name: string;
+    description: string;
+    color: string;
+    createdAt: string;
+    updatedAt: string;
+  } | null = null;
+  let workspaceId = '';
+  let workspaceName = '';
+
+  if (targetMode === 'existing') {
+    if (!targetWorkspaceId || !assertWorkspaceOwner(targetWorkspaceId, req.user!.id)) {
+      res.status(403).json({ error: 'Selected workspace not found or not owned by your account' });
+      return;
+    }
+    const wsRow = db
+      .prepare('SELECT id, name FROM workspaces WHERE id = ? AND owner_id = ?')
+      .get(targetWorkspaceId, req.user!.id) as { id: string; name: string } | undefined;
+    if (!wsRow) {
+      res.status(403).json({ error: 'Workspace access denied' });
+      return;
+    }
+    workspaceId = wsRow.id;
+    workspaceName = wsRow.name;
+  } else {
+    if (req.user!.role !== 'admin' && !req.user!.permissions.canCreateWorkspace) {
+      res.status(403).json({
+        error: 'Your account does not have permission to create new workspaces. Please import into an existing workspace.',
+      });
+      return;
+    }
+    workspaceName =
+      newWorkspaceName || (source === 'notion' ? 'Notion Import' : 'OneNote Import');
+    workspaceId = crypto.randomUUID();
+  }
+
+  const MAX_CONTENT_LEN = 500_000;
+  const MAX_FOLDERS = 200;
+  const now = new Date().toISOString();
+
+  const sanitizedRoot = sanitizeSegment(rootFolderRaw);
+  const createdFolders: Array<{
+    id: string;
+    workspaceId: string;
+    parentId: string | null;
+    name: string;
+    sortOrder: number;
+    createdAt: string;
+    updatedAt: string;
+  }> = [];
+  const createdNotes: ReturnType<typeof mapNoteRow>[] = [];
+  let tagsChanged = false;
+  let invalidSkipped = 0;
+
+  const existingFolderRows =
+    targetMode === 'existing'
+      ? (db
+          .prepare('SELECT id, parent_id, name FROM folders WHERE workspace_id = ?')
+          .all(workspaceId) as Array<{ id: string; parent_id: string | null; name: string }>)
+      : [];
+
+  const folderKey = (parentId: string | null, name: string) =>
+    `${parentId || '__ROOT__'}::${name.toLowerCase()}`;
+  const folderMap = new Map<string, string>();
+  for (const f of existingFolderRows) {
+    folderMap.set(folderKey(f.parent_id, f.name), f.id);
+  }
+
+  const existingTagRows =
+    targetMode === 'existing'
+      ? (db.prepare('SELECT name FROM tags WHERE workspace_id = ?').all(workspaceId) as Array<{ name: string }>)
+      : [];
+  const existingTags = new Set(existingTagRows.map((t) => t.name.toLowerCase()));
+
+  const insertWorkspaceStmt = db.prepare(
+    `INSERT INTO workspaces (id, owner_id, name, description, color, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertFolderStmt = db.prepare(
+    `INSERT INTO folders (id, workspace_id, parent_id, name, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertNoteStmt = db.prepare(
+    `INSERT INTO notes (id, workspace_id, folder_id, category_id, title, type, content, tags_json, sort_order, created_by, updated_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'note', ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const selectNoteStmt = db.prepare('SELECT * FROM notes WHERE id = ?');
+  const insertTagStmt = db.prepare(
+    `INSERT INTO tags (id, workspace_id, name, created_at) VALUES (?, ?, ?, ?)`
+  );
+  const insertMigrationStmt = db.prepare(
+    `INSERT INTO migrations (id, user_id, source, workspace_id, workspace_name, file_name, folders_created, notes_imported, notes_skipped, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
+  const migrationId = crypto.randomUUID();
+
+  const runImport = db.transaction(() => {
+    if (targetMode === 'new') {
+      const description = `Migrated from ${source === 'notion' ? 'Notion' : 'OneNote'}`;
+      insertWorkspaceStmt.run(
+        workspaceId,
+        req.user!.id,
+        workspaceName,
+        description,
+        newWorkspaceColor,
+        now,
+        now
+      );
+      createdWorkspace = {
+        id: workspaceId,
+        ownerId: req.user!.id,
+        name: workspaceName,
+        description,
+        color: newWorkspaceColor,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+
+    const ensureFolderChain = (segments: string[]): string | null => {
+      let parentId: string | null = null;
+      for (const rawSeg of segments.slice(0, 8)) {
+        const name = sanitizeSegment(rawSeg);
+        if (!name) continue;
+        const key = folderKey(parentId, name);
+        const existingId = folderMap.get(key);
+        if (existingId) {
+          parentId = existingId;
+          continue;
+        }
+        if (createdFolders.length >= MAX_FOLDERS) {
+          break;
+        }
+        const folderId = crypto.randomUUID();
+        const sortOrder = createdFolders.length;
+        insertFolderStmt.run(folderId, workspaceId, parentId, name, sortOrder, now, now);
+        folderMap.set(key, folderId);
+        createdFolders.push({
+          id: folderId,
+          workspaceId,
+          parentId,
+          name,
+          sortOrder,
+          createdAt: now,
+          updatedAt: now,
+        });
+        parentId = folderId;
+      }
+      return parentId;
+    };
+
+    for (let i = 0; i < rawNotes.length; i++) {
+      const entry = rawNotes[i] as Record<string, unknown> | null;
+      if (!entry || typeof entry !== 'object') {
+        invalidSkipped++;
+        continue;
+      }
+      const rawTitle = typeof entry.title === 'string' ? entry.title.replace(/[\0\r\n]+/g, ' ').trim() : '';
+      const rawContent = typeof entry.content === 'string' ? entry.content.replace(/\0/g, '') : '';
+      if (!rawTitle && !rawContent.trim()) {
+        invalidSkipped++;
+        continue;
+      }
+      const title = (rawTitle || 'Imported Page').slice(0, 140);
+      const content = rawContent.slice(0, MAX_CONTENT_LEN);
+
+      const folderParts: string[] = [];
+      if (sanitizedRoot) {
+        folderParts.push(sanitizedRoot);
+      }
+      if (preserveFolders && Array.isArray(entry.folderPath)) {
+        for (const seg of entry.folderPath) {
+          if (typeof seg === 'string') {
+            folderParts.push(seg);
+          }
+        }
+      }
+      const folderId = folderParts.length > 0 ? ensureFolderChain(folderParts) : null;
+
+      const noteTags: string[] = [];
+      if (Array.isArray(entry.tags)) {
+        const seenLocal = new Set<string>();
+        for (const rawTag of entry.tags) {
+          if (typeof rawTag !== 'string') continue;
+          const cleanTag = rawTag.replace(/[\0\r\n]+/g, ' ').trim().slice(0, 32);
+          if (!cleanTag) continue;
+          const lower = cleanTag.toLowerCase();
+          if (seenLocal.has(lower)) continue;
+          seenLocal.add(lower);
+          noteTags.push(cleanTag);
+          if (!existingTags.has(lower)) {
+            existingTags.add(lower);
+            insertTagStmt.run(crypto.randomUUID(), workspaceId, cleanTag, now);
+            tagsChanged = true;
+          }
+          if (noteTags.length >= 20) break;
+        }
+      }
+
+      const noteId = crypto.randomUUID();
+      insertNoteStmt.run(
+        noteId,
+        workspaceId,
+        folderId,
+        null,
+        title,
+        content,
+        JSON.stringify(noteTags),
+        i,
+        req.user!.username,
+        req.user!.username,
+        now,
+        now
+      );
+      const inserted = selectNoteStmt.get(noteId) as Parameters<typeof mapNoteRow>[0];
+      createdNotes.push(mapNoteRow(inserted));
+    }
+
+    const totalSkipped = skippedCount + invalidSkipped;
+    const status: 'completed' | 'partial' | 'failed' =
+      createdNotes.length === 0 ? 'failed' : totalSkipped > 0 ? 'partial' : 'completed';
+
+    insertMigrationStmt.run(
+      migrationId,
+      req.user!.id,
+      source,
+      workspaceId,
+      workspaceName,
+      fileName,
+      createdFolders.length,
+      createdNotes.length,
+      totalSkipped,
+      status,
+      now
+    );
+  });
+
+  runImport();
+
+  const clientId = req.get('X-Client-Id');
+  if (createdWorkspace) {
+    broadcastToUser(
+      req.user!.id,
+      { type: 'workspace:created', payload: createdWorkspace, originClientId: clientId, timestamp: now },
+      clientId
+    );
+  }
+  for (const folder of createdFolders) {
+    broadcastToUser(
+      req.user!.id,
+      { type: 'folder:created', payload: folder, originClientId: clientId, timestamp: now },
+      clientId
+    );
+  }
+  for (const note of createdNotes) {
+    broadcastToUser(
+      req.user!.id,
+      { type: 'note:created', payload: note, originClientId: clientId, timestamp: now },
+      clientId
+    );
+  }
+  if (tagsChanged) {
+    broadcastToUser(
+      req.user!.id,
+      { type: 'tag:updated', payload: { workspaceId }, originClientId: clientId, timestamp: now },
+      clientId
+    );
+  }
+
+  const migrationRow = db.prepare('SELECT * FROM migrations WHERE id = ?').get(migrationId) as DbMigrationRow;
+
+  res.status(201).json({
+    migration: mapMigrationRow(migrationRow),
+    workspace: createdWorkspace,
+    workspaceId,
+    workspaceName,
+    foldersCreated: createdFolders.length,
+    notesImported: createdNotes.length,
+    notesSkipped: skippedCount + invalidSkipped,
+    firstNoteId: createdNotes[0]?.id || null,
+  });
+});
+
 app.get('/api/shares', requireAuth, (req: AuthenticatedRequest, res) => {
   const rows = db
     .prepare(

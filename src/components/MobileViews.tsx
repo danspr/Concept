@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Clock,
   FileText,
+  FolderInput,
   FolderPlus,
   GitBranch,
   Hash,
@@ -399,6 +400,7 @@ interface MobileProfileViewProps {
   onOpenChangePassword: () => void;
   onOpenTags: () => void;
   onOpenLinks: () => void;
+  onOpenMigrate: () => void;
   onOpenAdmin: () => void;
   onLogout: () => void;
 }
@@ -411,6 +413,7 @@ export const MobileProfileView: React.FC<MobileProfileViewProps> = ({
   onOpenChangePassword,
   onOpenTags,
   onOpenLinks,
+  onOpenMigrate,
   onOpenAdmin,
   onLogout,
 }) => {
@@ -498,6 +501,18 @@ export const MobileProfileView: React.FC<MobileProfileViewProps> = ({
           <span className="flex items-center gap-3 text-sm font-medium text-slate-900 dark:text-slate-100">
             <Link2 className="w-5 h-5 text-slate-400 shrink-0" />
             Links
+          </span>
+          <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenMigrate}
+          className="w-full px-4 min-h-[54px] flex items-center justify-between gap-3 text-left active:bg-slate-100 dark:active:bg-slate-800/70"
+        >
+          <span className="flex items-center gap-3 text-sm font-medium text-slate-900 dark:text-slate-100">
+            <FolderInput className="w-5 h-5 text-slate-400 shrink-0" />
+            Migrate from Notion / OneNote
           </span>
           <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
         </button>

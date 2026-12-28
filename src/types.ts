@@ -202,3 +202,19 @@ export interface SyncEvent {
   originClientId?: string;
   timestamp: string;
 }
+
+export type MigrationSource = 'notion' | 'onenote';
+
+export interface MigrationRecord {
+  id: string;
+  userId: string;
+  source: MigrationSource;
+  workspaceId: string | null;
+  workspaceName: string;
+  fileName: string;
+  foldersCreated: number;
+  notesImported: number;
+  notesSkipped: number;
+  status: 'completed' | 'partial' | 'failed';
+  createdAt: string;
+}
