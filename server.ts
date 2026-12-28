@@ -1652,8 +1652,29 @@ app.post('/api/migrations/import', requireAuth, (req: AuthenticatedRequest, res)
     `INSERT INTO migrations (id, user_id, source, workspace_id, workspace_name, file_name, folders_created, notes_imported, notes_skipped, status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
+  const updateMigrationStmt = db.prepare(
+    `UPDATE migrations
+     SET folders_created = folders_created + ?,
+         notes_imported = notes_imported + ?,
+         notes_skipped = notes_skipped + ?,
+         status = CASE
+           WHEN (notes_imported + ?) = 0 THEN 'failed'
+           WHEN (notes_skipped + ?) > 0 THEN 'partial'
+           ELSE 'completed'
+         END
+     WHERE id = ? AND user_id = ?`
+  );
 
-  const migrationId = crypto.randomUUID();
+  const requestedAppendId =
+    typeof req.body?.appendToMigrationId === 'string' ? req.body.appendToMigrationId.trim() : '';
+  const canAppend =
+    Boolean(requestedAppendId) &&
+    Boolean(
+      db
+        .prepare('SELECT id FROM migrations WHERE id = ? AND user_id = ?')
+        .get(requestedAppendId, req.user!.id)
+    );
+  const migrationId = canAppend ? requestedAppendId : crypto.randomUUID();
 
   const runImport = db.transaction(() => {
     if (targetMode === 'new') {
@@ -1781,19 +1802,31 @@ app.post('/api/migrations/import', requireAuth, (req: AuthenticatedRequest, res)
     const status: 'completed' | 'partial' | 'failed' =
       createdNotes.length === 0 ? 'failed' : totalSkipped > 0 ? 'partial' : 'completed';
 
-    insertMigrationStmt.run(
-      migrationId,
-      req.user!.id,
-      source,
-      workspaceId,
-      workspaceName,
-      fileName,
-      createdFolders.length,
-      createdNotes.length,
-      totalSkipped,
-      status,
-      now
-    );
+    if (canAppend) {
+      updateMigrationStmt.run(
+        createdFolders.length,
+        createdNotes.length,
+        totalSkipped,
+        createdNotes.length,
+        totalSkipped,
+        migrationId,
+        req.user!.id
+      );
+    } else {
+      insertMigrationStmt.run(
+        migrationId,
+        req.user!.id,
+        source,
+        workspaceId,
+        workspaceName,
+        fileName,
+        createdFolders.length,
+        createdNotes.length,
+        totalSkipped,
+        status,
+        now
+      );
+    }
   });
 
   runImport();

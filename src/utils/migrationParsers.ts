@@ -21,11 +21,11 @@ export interface MigrationParseResult {
   suggestedWorkspaceName: string;
 }
 
-const MAX_ARCHIVE_BYTES = 25 * 1024 * 1024;
-const MAX_ZIP_ENTRIES = 2000;
+const MAX_ARCHIVE_BYTES = 500 * 1024 * 1024;
+const MAX_ZIP_ENTRIES = 15000;
 const MAX_SINGLE_FILE_BYTES = 2 * 1024 * 1024;
-const MAX_TOTAL_TEXT_BYTES = 20 * 1024 * 1024;
-const MAX_PAGES = 250;
+const MAX_TOTAL_TEXT_BYTES = 25 * 1024 * 1024;
+const MAX_PAGES = 2000;
 const MAX_FOLDER_DEPTH = 8;
 
 const NOTION_EXTS = new Set(['md', 'markdown', 'csv', 'html', 'htm', 'txt']);
@@ -604,7 +604,7 @@ async function extractEntriesFromZip(
       }
       budget.totalBytes += buf.byteLength;
       if (budget.totalBytes > MAX_TOTAL_TEXT_BYTES) {
-        warnings.push('Reached the 20 MB extracted text safety limit; remaining files were skipped.');
+        warnings.push('Reached the 25 MB extracted text safety limit; remaining files were skipped.');
         break;
       }
       const text = new TextDecoder('utf-8').decode(buf);
@@ -629,7 +629,7 @@ export async function parseMigrationFiles(
 
   for (const file of fileList) {
     if (file.size > MAX_ARCHIVE_BYTES) {
-      warnings.push(`Skipped "${file.name}" because it exceeds the 25 MB upload limit.`);
+      warnings.push(`Skipped "${file.name}" because it exceeds the 500 MB archive limit.`);
       skippedFiles.push(file.name);
       continue;
     }

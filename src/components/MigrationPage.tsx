@@ -126,6 +126,7 @@ export const MigrationPage: React.FC<MigrationPageProps> = ({
   const [source, setSource] = useState<MigrationSource>('notion');
   const [parsing, setParsing] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -260,68 +261,159 @@ export const MigrationPage: React.FC<MigrationPageProps> = ({
     }
 
     setError(null);
-    const payload = {
-      source,
-      targetMode,
-      targetWorkspaceId: targetMode === 'existing' ? targetWorkspaceId : undefined,
-      newWorkspaceName: targetMode === 'new' ? newWorkspaceName.trim() : undefined,
-      newWorkspaceColor: targetMode === 'new' ? newWorkspaceColor : undefined,
-      fileName: parseResult.sourceFileName,
-      preserveFolders,
-      rootFolderName: rootFolderName.trim(),
-      skippedCount: parseResult.skippedFiles.length,
-      notes: selectedPages.map((p) => ({
-        title: p.title,
-        folderPath: p.folderPath,
-        content: p.content,
-        tags: p.tags,
-      })),
-    };
 
-    const estimatedBytes = new TextEncoder().encode(JSON.stringify(payload)).byteLength;
-    if (estimatedBytes > 8.5 * 1024 * 1024) {
-      setError(
-        'Selected content exceeds the 8.5 MB per-batch limit. Please uncheck some pages and migrate them in smaller batches.'
-      );
-      return;
+    // Split selected pages into safe batches (<= 150 pages and <= 6.5 MB JSON each)
+    const MAX_BATCH_NOTES = 150;
+    const MAX_BATCH_BYTES = 6.5 * 1024 * 1024;
+    const encoder = new TextEncoder();
+    const batches: ParsedMigrationPage[][] = [];
+    let currentBatch: ParsedMigrationPage[] = [];
+    let currentBytes = 0;
+
+    for (const page of selectedPages) {
+      const noteBytes = encoder.encode(
+        JSON.stringify({
+          title: page.title,
+          folderPath: page.folderPath,
+          content: page.content,
+          tags: page.tags,
+        })
+      ).byteLength;
+
+      if (
+        currentBatch.length > 0 &&
+        (currentBatch.length >= MAX_BATCH_NOTES || currentBytes + noteBytes > MAX_BATCH_BYTES)
+      ) {
+        batches.push(currentBatch);
+        currentBatch = [];
+        currentBytes = 0;
+      }
+      currentBatch.push(page);
+      currentBytes += noteBytes;
     }
+    if (currentBatch.length > 0) batches.push(currentBatch);
 
     setImporting(true);
+    setBatchProgress({ current: 1, total: batches.length });
+
+    let resolvedWorkspaceId = targetMode === 'existing' ? targetWorkspaceId : '';
+    let resolvedWorkspaceName = targetMode === 'new' ? newWorkspaceName.trim() : '';
+    let totalFoldersCreated = 0;
+    let totalNotesImported = 0;
+    let totalNotesSkipped = 0;
+    let firstNoteId: string | null = null;
+    let latestMigration: MigrationRecord | null = null;
+
     try {
-      const data = await apiFetch<{
-        migration: MigrationRecord;
-        workspaceId: string;
-        workspaceName: string;
-        foldersCreated: number;
-        notesImported: number;
-        notesSkipped: number;
-        firstNoteId: string | null;
-      }>('/api/migrations/import', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+      for (let i = 0; i < batches.length; i++) {
+        setBatchProgress({ current: i + 1, total: batches.length });
+        const batch = batches[i];
+        const isFirst = i === 0;
+
+        const appendId: string | undefined = !isFirst && latestMigration ? latestMigration.id : undefined;
+
+        const payload: {
+          source: MigrationSource;
+          targetMode: 'new' | 'existing';
+          targetWorkspaceId?: string;
+          newWorkspaceName?: string;
+          newWorkspaceColor?: string;
+          fileName: string;
+          preserveFolders: boolean;
+          rootFolderName: string;
+          skippedCount: number;
+          appendToMigrationId?: string;
+          notes: { title: string; folderPath: string[]; content: string; tags: string[] }[];
+        } = {
+          source,
+          targetMode: isFirst ? targetMode : 'existing',
+          targetWorkspaceId: isFirst
+            ? targetMode === 'existing'
+              ? targetWorkspaceId
+              : undefined
+            : resolvedWorkspaceId,
+          newWorkspaceName: isFirst && targetMode === 'new' ? newWorkspaceName.trim() : undefined,
+          newWorkspaceColor: isFirst && targetMode === 'new' ? newWorkspaceColor : undefined,
+          fileName: parseResult.sourceFileName,
+          preserveFolders,
+          rootFolderName: rootFolderName.trim(),
+          skippedCount: isFirst ? parseResult.skippedFiles.length : 0,
+          appendToMigrationId: appendId,
+          notes: batch.map((p) => ({
+            title: p.title,
+            folderPath: p.folderPath,
+            content: p.content,
+            tags: p.tags,
+          })),
+        };
+
+        type BatchImportResponse = {
+          migration: MigrationRecord;
+          workspaceId: string;
+          workspaceName: string;
+          foldersCreated: number;
+          notesImported: number;
+          notesSkipped: number;
+          firstNoteId: string | null;
+        };
+
+        const data: BatchImportResponse = await apiFetch<BatchImportResponse>(
+          '/api/migrations/import',
+          {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }
+        );
+
+        resolvedWorkspaceId = data.workspaceId;
+        resolvedWorkspaceName = data.workspaceName;
+        totalFoldersCreated += data.foldersCreated;
+        totalNotesImported += data.notesImported;
+        totalNotesSkipped += data.notesSkipped;
+        if (!firstNoteId && data.firstNoteId) firstNoteId = data.firstNoteId;
+        latestMigration = data.migration;
+      }
 
       setImportSummary({
-        workspaceId: data.workspaceId,
-        workspaceName: data.workspaceName,
-        foldersCreated: data.foldersCreated,
-        notesImported: data.notesImported,
-        notesSkipped: data.notesSkipped,
-        firstNoteId: data.firstNoteId,
+        workspaceId: resolvedWorkspaceId,
+        workspaceName: resolvedWorkspaceName,
+        foldersCreated: totalFoldersCreated,
+        notesImported: totalNotesImported,
+        notesSkipped: totalNotesSkipped,
+        firstNoteId,
       });
       setParseResult(null);
       setSelectedIds(new Set());
       setPreviewPage(null);
-      setHistory((prev) => [data.migration, ...prev.filter((m) => m.id !== data.migration.id)]);
+      if (latestMigration) {
+        const finalRecord = latestMigration;
+        setHistory((prev) => [finalRecord, ...prev.filter((m) => m.id !== finalRecord.id)]);
+      }
       await onMigrationComplete({
-        workspaceId: data.workspaceId,
-        firstNoteId: data.firstNoteId,
+        workspaceId: resolvedWorkspaceId,
+        firstNoteId,
         openWorkspace: false,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Migration failed. Please try again.');
+      if (totalNotesImported > 0 && latestMigration) {
+        const partialRecord = latestMigration;
+        setHistory((prev) => [partialRecord, ...prev.filter((m) => m.id !== partialRecord.id)]);
+        await onMigrationComplete({
+          workspaceId: resolvedWorkspaceId,
+          firstNoteId,
+          openWorkspace: false,
+        });
+        setError(
+          `Imported ${totalNotesImported} page(s) before hitting an error: ${
+            err instanceof Error ? err.message : 'Migration interrupted.'
+          }`
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Migration failed. Please try again.');
+      }
     } finally {
       setImporting(false);
+      setBatchProgress(null);
     }
   };
 
@@ -542,7 +634,7 @@ export const MigrationPage: React.FC<MigrationPageProps> = ({
               {info.fileHint}
             </p>
             <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1.5">
-              Max 25 MB archive · Up to 250 pages per batch · Files are parsed locally in your browser before upload
+              Max 500 MB archive · Up to 2,000 pages · Parsed locally in your browser (images/PDFs skipped automatically)
             </p>
           </button>
 
@@ -769,7 +861,11 @@ export const MigrationPage: React.FC<MigrationPageProps> = ({
                   {importing ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Migrating…</span>
+                      <span>
+                        {batchProgress && batchProgress.total > 1
+                          ? `Migrating batch ${batchProgress.current} / ${batchProgress.total}…`
+                          : 'Migrating…'}
+                      </span>
                     </>
                   ) : (
                     <>
