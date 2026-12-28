@@ -46,7 +46,22 @@ app.use(attachAuth);
 app.use('/api', verifyCsrf);
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ noServer: true });
+
+server.on('upgrade', (req, socket, head) => {
+  let pathname = '';
+  try {
+    pathname = new URL(req.url || '/', 'http://localhost').pathname;
+  } catch {
+    socket.destroy();
+    return;
+  }
+  if (pathname === '/ws') {
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  }
+});
 
 interface ClientSocket extends WebSocket {
   userId?: string;
@@ -1051,6 +1066,22 @@ app.patch('/api/folders/:id', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json({ folder });
 });
 
+function collectSubtreeFolderIds(rootIds: string[]): Set<string> {
+  const result = new Set<string>();
+  const queue: string[] = [...rootIds];
+  const childrenStmt = db.prepare('SELECT id FROM folders WHERE parent_id = ?');
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (result.has(cur)) continue;
+    result.add(cur);
+    const children = childrenStmt.all(cur) as Array<{ id: string }>;
+    for (const ch of children) {
+      if (!result.has(ch.id)) queue.push(ch.id);
+    }
+  }
+  return result;
+}
+
 app.delete('/api/folders/:id', requireAuth, (req: AuthenticatedRequest, res) => {
   if (req.user!.role === 'viewer') {
     res.status(403).json({ error: 'Viewers cannot delete folders' });
@@ -1065,14 +1096,68 @@ app.delete('/api/folders/:id', requireAuth, (req: AuthenticatedRequest, res) => 
     return;
   }
 
-  db.prepare('DELETE FROM folders WHERE id = ?').run(id);
+  const rawFileAction = req.body?.fileAction ?? req.query?.fileAction;
+  const fileAction: 'move' | 'delete' = rawFileAction === 'delete' ? 'delete' : 'move';
+  const rawTarget = req.body?.targetFolderId ?? req.query?.targetFolderId;
+  const targetFolderId =
+    typeof rawTarget === 'string' && rawTarget.trim().length > 0 ? rawTarget.trim() : null;
+
+  const subtreeIds = collectSubtreeFolderIds([id]);
+
+  if (fileAction === 'move' && targetFolderId) {
+    if (subtreeIds.has(targetFolderId)) {
+      res.status(400).json({ error: 'Cannot move files into a folder being deleted' });
+      return;
+    }
+    const dest = db.prepare('SELECT workspace_id FROM folders WHERE id = ?').get(targetFolderId) as
+      | { workspace_id: string }
+      | undefined;
+    if (!dest || dest.workspace_id !== existing.workspace_id) {
+      res.status(400).json({ error: 'Destination folder not found in this workspace' });
+      return;
+    }
+  }
+
   const now = new Date().toISOString();
+  let affectedNotes = 0;
+
+  const deleteFolderTx = db.transaction(() => {
+    const ids = Array.from(subtreeIds);
+    const placeholders = ids.map(() => '?').join(',');
+    if (fileAction === 'delete') {
+      affectedNotes = db
+        .prepare(`DELETE FROM notes WHERE workspace_id = ? AND folder_id IN (${placeholders})`)
+        .run(existing.workspace_id, ...ids).changes;
+    } else {
+      affectedNotes = db
+        .prepare(
+          `UPDATE notes SET folder_id = ?, updated_at = ? WHERE workspace_id = ? AND folder_id IN (${placeholders})`
+        )
+        .run(targetFolderId, now, existing.workspace_id, ...ids).changes;
+    }
+    db.prepare('DELETE FROM folders WHERE id = ?').run(id);
+  });
+
+  deleteFolderTx();
+
   broadcastToUser(
     req.user!.id,
-    { type: 'folder:deleted', payload: { id, workspaceId: existing.workspace_id }, originClientId: req.get('X-Client-Id'), timestamp: now },
+    {
+      type: 'bulk:updated',
+      payload: {
+        action: 'delete_folder',
+        id,
+        workspaceId: existing.workspace_id,
+        fileAction,
+        targetFolderId: fileAction === 'move' ? targetFolderId : undefined,
+        affectedNotes,
+      },
+      originClientId: req.get('X-Client-Id'),
+      timestamp: now,
+    },
     req.get('X-Client-Id')
   );
-  res.json({ ok: true });
+  res.json({ ok: true, fileAction, affectedNotes });
 });
 
 // ---------- NOTES / CANVASES / DIAGRAMS ----------
@@ -1416,11 +1501,49 @@ app.post('/api/bulk/delete', requireAuth, (req: AuthenticatedRequest, res) => {
     return;
   }
 
+  const fileAction: 'move' | 'delete' = req.body?.fileAction === 'delete' ? 'delete' : 'move';
+  const targetFolderId =
+    typeof req.body?.targetFolderId === 'string' && req.body.targetFolderId.trim().length > 0
+      ? req.body.targetFolderId.trim()
+      : null;
+
   const now = new Date().toISOString();
   let deletedFolders = 0;
   let deletedNotes = 0;
+  let movedNotes = 0;
+
+  let validationError: string | null = null;
 
   const deleteTx = db.transaction(() => {
+    const selectFolderStmt = db.prepare('SELECT id, workspace_id FROM folders WHERE id = ?');
+    const ownedFolders: Array<{ id: string; workspace_id: string }> = [];
+    for (const fid of folderIds) {
+      const row = selectFolderStmt.get(fid) as { id: string; workspace_id: string } | undefined;
+      if (!row || !assertWorkspaceOwner(row.workspace_id, req.user!.id)) continue;
+      ownedFolders.push(row);
+    }
+
+    const subtreeIds =
+      ownedFolders.length > 0 ? collectSubtreeFolderIds(ownedFolders.map((f) => f.id)) : new Set<string>();
+
+    if (fileAction === 'move' && targetFolderId && ownedFolders.length > 0) {
+      if (subtreeIds.has(targetFolderId)) {
+        validationError = 'Cannot move files into a folder being deleted';
+        return;
+      }
+      const dest = selectFolderStmt.get(targetFolderId) as { id: string; workspace_id: string } | undefined;
+      if (!dest || !assertWorkspaceOwner(dest.workspace_id, req.user!.id)) {
+        validationError = 'Destination folder not found';
+        return;
+      }
+      const sourceWorkspaces = new Set(ownedFolders.map((f) => f.workspace_id));
+      if (sourceWorkspaces.size > 1 || !sourceWorkspaces.has(dest.workspace_id)) {
+        validationError = 'Destination folder must belong to the same workspace';
+        return;
+      }
+    }
+
+    // Delete explicitly selected notes first
     const selectNoteStmt = db.prepare('SELECT id, workspace_id FROM notes WHERE id = ?');
     const deleteNoteStmt = db.prepare('DELETE FROM notes WHERE id = ?');
     for (const nid of noteIds) {
@@ -1429,28 +1552,45 @@ app.post('/api/bulk/delete', requireAuth, (req: AuthenticatedRequest, res) => {
       deletedNotes += deleteNoteStmt.run(row.id).changes;
     }
 
-    const selectFolderStmt = db.prepare('SELECT id, workspace_id FROM folders WHERE id = ?');
+    // Handle remaining notes inside deleted folders (and their subfolders)
+    if (subtreeIds.size > 0) {
+      const ids = Array.from(subtreeIds);
+      const placeholders = ids.map(() => '?').join(',');
+      if (fileAction === 'delete') {
+        deletedNotes += db
+          .prepare(`DELETE FROM notes WHERE folder_id IN (${placeholders})`)
+          .run(...ids).changes;
+      } else {
+        movedNotes += db
+          .prepare(`UPDATE notes SET folder_id = ?, updated_at = ? WHERE folder_id IN (${placeholders})`)
+          .run(targetFolderId, now, ...ids).changes;
+      }
+    }
+
     const deleteFolderStmt = db.prepare('DELETE FROM folders WHERE id = ?');
-    for (const fid of folderIds) {
-      const row = selectFolderStmt.get(fid) as { id: string; workspace_id: string } | undefined;
-      if (!row || !assertWorkspaceOwner(row.workspace_id, req.user!.id)) continue;
-      deletedFolders += deleteFolderStmt.run(row.id).changes;
+    for (const folder of ownedFolders) {
+      deletedFolders += deleteFolderStmt.run(folder.id).changes;
     }
   });
 
   deleteTx();
 
+  if (validationError) {
+    res.status(400).json({ error: validationError });
+    return;
+  }
+
   broadcastToUser(
     req.user!.id,
     {
       type: 'bulk:updated',
-      payload: { action: 'delete', deletedFolders, deletedNotes },
+      payload: { action: 'delete', deletedFolders, deletedNotes, movedNotes, fileAction },
       originClientId: req.get('X-Client-Id'),
       timestamp: now,
     },
     req.get('X-Client-Id')
   );
-  res.json({ ok: true, deletedFolders, deletedNotes });
+  res.json({ ok: true, deletedFolders, deletedNotes, movedNotes });
 });
 
 // ---------- CATEGORIES & TAGS ----------
@@ -2411,19 +2551,54 @@ async function startServer() {
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server, path: '/__vite_hmr' },
+        hmr: !disableHmr,
+        ws: disableHmr ? false : { server, path: '/__vite_hmr' },
       },
       appType: 'spa',
     });
+    if (disableHmr) {
+      // Vite 8 in middlewareMode with ws:false still serves /@vite/client that tries
+      // to open a WebSocket on port 24678. Stub out only the WS transport methods so
+      // style injection and module loading keep working without WebSocket errors.
+      app.get('/@vite/client', async (_req, res, next) => {
+        try {
+          const result = await vite.transformRequest('/@vite/client');
+          if (!result) return next();
+          const code = result.code
+            .replace(
+              'async connect(handlers) {',
+              'async connect() { return; }, async _disabledConnect(handlers) {'
+            )
+            .replace('await wsTransport.disconnect();', 'return;')
+            .replace('wsTransport.send(data);', 'return;');
+          res.type('application/javascript').set('Cache-Control', 'no-cache').send(code);
+        } catch (err) {
+          next(err);
+        }
+      });
+    }
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
+    });
+    server.on('upgrade', (req, socket) => {
+      let pathname = '';
+      try {
+        pathname = new URL(req.url || '/', 'http://localhost').pathname;
+      } catch {
+        socket.destroy();
+        return;
+      }
+      if (pathname !== '/ws') {
+        socket.destroy();
+      }
     });
   }
 

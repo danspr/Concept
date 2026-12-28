@@ -23,7 +23,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { ConfirmDialog } from './ConfirmModal';
+import { ConfirmDialog, DeleteFolderModal, type FolderDeleteOptions } from './ConfirmModal';
 import type { Category, Folder, ItemType, NoteItem, Workspace } from '../types';
 
 interface SidebarTreeProps {
@@ -41,7 +41,7 @@ interface SidebarTreeProps {
   onSelectNote: (id: string) => void;
   onCreateFolder: (parentId: string | null, name: string) => void;
   onRenameFolder: (id: string, name: string) => void;
-  onDeleteFolder: (id: string) => void;
+  onDeleteFolder: (id: string, options?: FolderDeleteOptions) => void;
   onMoveFolder: (folderId: string, newParentId: string | null) => void;
   onCreateNote: (type: ItemType, folderId: string | null) => void;
   onRenameNote: (noteId: string, title: string) => void;
@@ -53,7 +53,12 @@ interface SidebarTreeProps {
     targetWorkspaceId: string;
     targetFolderId: string | null;
   }) => Promise<boolean>;
-  onBulkDelete?: (payload: { folderIds: string[]; noteIds: string[] }) => Promise<boolean>;
+  onBulkDelete?: (payload: {
+    folderIds: string[];
+    noteIds: string[];
+    fileAction?: 'move' | 'delete';
+    targetFolderId?: string | null;
+  }) => Promise<boolean>;
   onOpenImport?: () => void;
   embedded?: boolean;
   hideWorkspaceBar?: boolean;
@@ -339,11 +344,15 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
     }
   };
 
-  const handleConfirmBulkDelete = async () => {
+  const handleConfirmBulkDelete = async (options?: FolderDeleteOptions) => {
     if (!onBulkDelete || !pendingBulkDelete || bulkBusy) return;
     setBulkBusy(true);
     try {
-      const ok = await onBulkDelete(pendingBulkDelete);
+      const ok = await onBulkDelete({
+        ...pendingBulkDelete,
+        fileAction: options?.fileAction,
+        targetFolderId: options?.targetFolderId,
+      });
       setPendingBulkDelete(null);
       if (ok) clearSelectionAndExit();
     } finally {
@@ -1338,62 +1347,65 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
       </div>
 
       <ConfirmDialog
-        open={Boolean(pendingDelete)}
-        title={
-          pendingDelete?.kind === 'folder'
-            ? `Delete folder "${pendingDelete.name}"?`
-            : `Delete ${pendingDelete?.type || 'item'}?`
-        }
+        open={pendingDelete?.kind === 'note'}
+        title={`Delete ${pendingDelete?.kind === 'note' ? pendingDelete.type : 'item'}?`}
         description={
-          pendingDelete?.kind === 'folder' ? (
-            <>
-              Subfolders inside <strong>{pendingDelete.name}</strong> will also be removed. Notes inside will be moved to the workspace root.
-            </>
-          ) : (
-            <>
-              Are you sure you want to permanently delete <strong>{pendingDelete?.title}</strong>? This action cannot be undone.
-            </>
-          )
+          <>
+            Are you sure you want to permanently delete{' '}
+            <strong>{pendingDelete?.kind === 'note' ? pendingDelete.title : ''}</strong>? This action cannot be undone.
+          </>
         }
-        confirmLabel={pendingDelete?.kind === 'folder' ? 'Delete Folder' : 'Delete'}
+        confirmLabel="Delete"
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {
-          if (!pendingDelete) return;
-          if (pendingDelete.kind === 'folder') {
-            onDeleteFolder(pendingDelete.id);
-          } else {
+          if (pendingDelete?.kind === 'note') {
             onDeleteNote(pendingDelete.id);
           }
           setPendingDelete(null);
         }}
       />
 
+      <DeleteFolderModal
+        open={pendingDelete?.kind === 'folder'}
+        folderIds={pendingDelete?.kind === 'folder' ? [pendingDelete.id] : []}
+        folders={wsFolders}
+        notes={wsNotes}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={(options) => {
+          if (pendingDelete?.kind === 'folder') {
+            onDeleteFolder(pendingDelete.id, options);
+          }
+          setPendingDelete(null);
+        }}
+      />
+
       <ConfirmDialog
-        open={Boolean(pendingBulkDelete)}
-        title={`Delete ${formatSelectionLabel(
-          pendingBulkDelete?.folderIds.length || 0,
-          pendingBulkDelete?.noteIds.length || 0
-        )}?`}
+        open={Boolean(pendingBulkDelete && pendingBulkDelete.folderIds.length === 0)}
+        title={`Delete ${formatSelectionLabel(0, pendingBulkDelete?.noteIds.length || 0)}?`}
         description={
-          pendingBulkDelete && pendingBulkDelete.folderIds.length > 0 ? (
-            <>
-              Selected items will be permanently deleted. Subfolders inside selected folders will also be removed, and any unselected items inside those folders will move to the workspace root.
-            </>
-          ) : (
-            <>
-              Are you sure you want to permanently delete{' '}
-              <strong>
-                {formatSelectionLabel(0, pendingBulkDelete?.noteIds.length || 0)}
-              </strong>
-              ? This action cannot be undone.
-            </>
-          )
+          <>
+            Are you sure you want to permanently delete{' '}
+            <strong>{formatSelectionLabel(0, pendingBulkDelete?.noteIds.length || 0)}</strong>? This action cannot be undone.
+          </>
         }
         confirmLabel={bulkBusy ? 'Deleting…' : 'Delete Selected'}
         onCancel={() => {
           if (!bulkBusy) setPendingBulkDelete(null);
         }}
         onConfirm={() => void handleConfirmBulkDelete()}
+      />
+
+      <DeleteFolderModal
+        open={Boolean(pendingBulkDelete && pendingBulkDelete.folderIds.length > 0)}
+        folderIds={pendingBulkDelete?.folderIds || []}
+        extraNoteIds={pendingBulkDelete?.noteIds || []}
+        folders={wsFolders}
+        notes={wsNotes}
+        busy={bulkBusy}
+        onCancel={() => {
+          if (!bulkBusy) setPendingBulkDelete(null);
+        }}
+        onConfirm={(options) => void handleConfirmBulkDelete(options)}
       />
     </div>
   );

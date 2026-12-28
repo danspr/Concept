@@ -546,10 +546,73 @@ export default function App() {
     await mutateWithOffline('PATCH', `/api/folders/${id}`, { name }, 'Folder renamed');
   };
 
-  const handleDeleteFolder = async (id: string) => {
-    setFolders((prev) => prev.filter((f) => f.id !== id && f.parentId !== id));
-    setNotes((prev) => prev.map((n) => (n.folderId === id ? { ...n, folderId: null } : n)));
-    await mutateWithOffline('DELETE', `/api/folders/${id}`, undefined, 'Folder deleted');
+  const collectLocalSubtreeIds = useCallback(
+    (rootIds: string[]): Set<string> => {
+      const subtree = new Set<string>(rootIds);
+      const queue = [...rootIds];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const f of folders) {
+          if (f.parentId === cur && !subtree.has(f.id)) {
+            subtree.add(f.id);
+            queue.push(f.id);
+          }
+        }
+      }
+      return subtree;
+    },
+    [folders]
+  );
+
+  const handleDeleteFolder = async (
+    id: string,
+    options?: { fileAction: 'move' | 'delete'; targetFolderId: string | null }
+  ) => {
+    const fileAction = options?.fileAction ?? 'move';
+    const targetFolderId = fileAction === 'move' ? (options?.targetFolderId ?? null) : null;
+    const subtree = collectLocalSubtreeIds([id]);
+
+    const subtreeNoteIds = notes
+      .filter((n) => n.folderId !== null && subtree.has(n.folderId))
+      .map((n) => n.id);
+
+    setFolders((prev) => prev.filter((f) => !subtree.has(f.id)));
+    if (fileAction === 'delete') {
+      const removedNoteIds = new Set(subtreeNoteIds);
+      setNotes((prev) => prev.filter((n) => !removedNoteIds.has(n.id)));
+      if (activeNoteId && removedNoteIds.has(activeNoteId)) {
+        const remaining = notes.filter(
+          (n) => !removedNoteIds.has(n.id) && n.workspaceId === activeWorkspaceId
+        );
+        setActiveNoteId(remaining[0]?.id || null);
+        setIsEditing(false);
+        setIsVisualFullScreen(false);
+        setShowMetaPopover(false);
+        setMobileView((prev) => (prev === 'doc' ? mobileDocReturnView : prev));
+      }
+    } else {
+      setNotes((prev) =>
+        prev.map((n) =>
+          n.folderId !== null && subtree.has(n.folderId) ? { ...n, folderId: targetFolderId } : n
+        )
+      );
+    }
+
+    const notice =
+      subtreeNoteIds.length === 0
+        ? 'Folder deleted'
+        : fileAction === 'delete'
+        ? `Folder & ${subtreeNoteIds.length} ${subtreeNoteIds.length === 1 ? 'file' : 'files'} deleted`
+        : `Folder deleted & ${subtreeNoteIds.length} ${subtreeNoteIds.length === 1 ? 'file' : 'files'} moved`;
+    await mutateWithOffline(
+      'DELETE',
+      `/api/folders/${id}`,
+      { fileAction, targetFolderId },
+      notice
+    );
+    if (user && navigator.onLine) {
+      await fetchSnapshot(user.id);
+    }
   };
 
   const handleMoveFolder = async (folderId: string, newParentId: string | null) => {
@@ -700,6 +763,8 @@ export default function App() {
   const handleBulkDelete = async (payload: {
     folderIds: string[];
     noteIds: string[];
+    fileAction?: 'move' | 'delete';
+    targetFolderId?: string | null;
   }): Promise<boolean> => {
     if (!user) return false;
     if (!navigator.onLine) {
@@ -707,14 +772,31 @@ export default function App() {
       return false;
     }
     try {
-      const res = await apiFetch<{ ok: boolean; deletedFolders: number; deletedNotes: number }>(
-        '/api/bulk/delete',
-        {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        }
-      );
+      const fileAction = payload.fileAction ?? 'move';
+      const targetFolderId = fileAction === 'move' ? (payload.targetFolderId ?? null) : null;
+      const res = await apiFetch<{
+        ok: boolean;
+        deletedFolders: number;
+        deletedNotes: number;
+        movedNotes?: number;
+      }>('/api/bulk/delete', {
+        method: 'POST',
+        body: JSON.stringify({
+          folderIds: payload.folderIds,
+          noteIds: payload.noteIds,
+          fileAction,
+          targetFolderId,
+        }),
+      });
       const deletedNoteSet = new Set(payload.noteIds);
+      if (fileAction === 'delete' && payload.folderIds.length > 0) {
+        const subtree = collectLocalSubtreeIds(payload.folderIds);
+        for (const n of notes) {
+          if (n.folderId !== null && subtree.has(n.folderId)) {
+            deletedNoteSet.add(n.id);
+          }
+        }
+      }
       if (activeNoteId && deletedNoteSet.has(activeNoteId)) {
         const remaining = notes.filter(
           (n) => !deletedNoteSet.has(n.id) && n.workspaceId === activeWorkspaceId
@@ -730,7 +812,11 @@ export default function App() {
       if (res.deletedFolders > 0) parts.push(`${res.deletedFolders} ${res.deletedFolders === 1 ? 'folder' : 'folders'}`);
       if (res.deletedNotes > 0) parts.push(`${res.deletedNotes} ${res.deletedNotes === 1 ? 'item' : 'items'}`);
       const label = parts.join(' and ') || 'Selected items';
-      showNotification(`Deleted ${label}`, 'success');
+      const movedSuffix =
+        res.movedNotes && res.movedNotes > 0
+          ? ` (moved ${res.movedNotes} ${res.movedNotes === 1 ? 'file' : 'files'})`
+          : '';
+      showNotification(`Deleted ${label}${movedSuffix}`, 'success');
       return true;
     } catch (err) {
       showNotification(err instanceof Error ? err.message : 'Failed to delete items', 'warn');
