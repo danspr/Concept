@@ -348,7 +348,7 @@ export default function App() {
           } else if (msg.type === 'note:deleted') {
             const { id } = msg.payload as { id: string };
             setNotes((prev) => prev.filter((x) => x.id !== id));
-          } else if (msg.type === 'category:updated' || msg.type === 'tag:updated') {
+          } else if (msg.type === 'category:updated' || msg.type === 'tag:updated' || msg.type === 'bulk:updated') {
             fetchSnapshot(user.id);
           }
         } catch {
@@ -663,6 +663,79 @@ export default function App() {
       setMobileView((prev) => (prev === 'doc' ? mobileDocReturnView : prev));
     }
     await mutateWithOffline('DELETE', `/api/notes/${noteId}`, undefined, 'Deleted');
+  };
+
+  const handleBulkMove = async (payload: {
+    folderIds: string[];
+    noteIds: string[];
+    targetWorkspaceId: string;
+    targetFolderId: string | null;
+  }): Promise<boolean> => {
+    if (!user) return false;
+    if (!navigator.onLine) {
+      showNotification('Bulk move requires an internet connection', 'warn');
+      return false;
+    }
+    try {
+      const res = await apiFetch<{ ok: boolean; movedFolders: number; movedNotes: number }>(
+        '/api/bulk/move',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+      await fetchSnapshot(user.id);
+      const parts: string[] = [];
+      if (res.movedFolders > 0) parts.push(`${res.movedFolders} ${res.movedFolders === 1 ? 'folder' : 'folders'}`);
+      if (res.movedNotes > 0) parts.push(`${res.movedNotes} ${res.movedNotes === 1 ? 'item' : 'items'}`);
+      const label = parts.join(' and ') || 'Selected items';
+      showNotification(`Moved ${label}`, 'success');
+      return true;
+    } catch (err) {
+      showNotification(err instanceof Error ? err.message : 'Failed to move items', 'warn');
+      return false;
+    }
+  };
+
+  const handleBulkDelete = async (payload: {
+    folderIds: string[];
+    noteIds: string[];
+  }): Promise<boolean> => {
+    if (!user) return false;
+    if (!navigator.onLine) {
+      showNotification('Bulk delete requires an internet connection', 'warn');
+      return false;
+    }
+    try {
+      const res = await apiFetch<{ ok: boolean; deletedFolders: number; deletedNotes: number }>(
+        '/api/bulk/delete',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+      const deletedNoteSet = new Set(payload.noteIds);
+      if (activeNoteId && deletedNoteSet.has(activeNoteId)) {
+        const remaining = notes.filter(
+          (n) => !deletedNoteSet.has(n.id) && n.workspaceId === activeWorkspaceId
+        );
+        setActiveNoteId(remaining[0]?.id || null);
+        setIsEditing(false);
+        setIsVisualFullScreen(false);
+        setShowMetaPopover(false);
+        setMobileView((prev) => (prev === 'doc' ? mobileDocReturnView : prev));
+      }
+      await fetchSnapshot(user.id);
+      const parts: string[] = [];
+      if (res.deletedFolders > 0) parts.push(`${res.deletedFolders} ${res.deletedFolders === 1 ? 'folder' : 'folders'}`);
+      if (res.deletedNotes > 0) parts.push(`${res.deletedNotes} ${res.deletedNotes === 1 ? 'item' : 'items'}`);
+      const label = parts.join(' and ') || 'Selected items';
+      showNotification(`Deleted ${label}`, 'success');
+      return true;
+    } catch (err) {
+      showNotification(err instanceof Error ? err.message : 'Failed to delete items', 'warn');
+      return false;
+    }
   };
 
   // Auto-save note updates with debounce + notification
@@ -1179,6 +1252,8 @@ export default function App() {
                 onRenameNote={(noteId, title) => scheduleNoteSave(noteId, { title })}
                 onMoveNote={handleMoveNote}
                 onDeleteNote={handleDeleteNote}
+                onBulkMove={handleBulkMove}
+                onBulkDelete={handleBulkDelete}
                 onOpenImport={() => setShowImportModal(true)}
               />
             </aside>
@@ -1327,6 +1402,8 @@ export default function App() {
                   onRenameNote={(noteId, title) => scheduleNoteSave(noteId, { title })}
                   onMoveNote={handleMoveNote}
                   onDeleteNote={handleDeleteNote}
+                  onBulkMove={handleBulkMove}
+                  onBulkDelete={handleBulkDelete}
                   onOpenImport={() => {
                     setExplorerDrawerOpen(false);
                     setShowImportModal(true);
@@ -1375,6 +1452,8 @@ export default function App() {
               onRenameNote={(noteId, title) => scheduleNoteSave(noteId, { title })}
               onMoveNote={handleMoveNote}
               onDeleteNote={handleDeleteNote}
+              onBulkMove={handleBulkMove}
+              onBulkDelete={handleBulkDelete}
               onOpenImport={() => setShowImportModal(true)}
             />
           )}

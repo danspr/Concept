@@ -1208,6 +1208,251 @@ app.delete('/api/notes/:id', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json({ ok: true });
 });
 
+// ---------- BULK OPERATIONS ----------
+
+const MAX_BULK_NOTES = 1000;
+const MAX_BULK_FOLDERS = 500;
+
+app.post('/api/bulk/move', requireAuth, (req: AuthenticatedRequest, res) => {
+  if (req.user!.role === 'viewer') {
+    res.status(403).json({ error: 'Viewers cannot move items' });
+    return;
+  }
+
+  const rawNoteIds = Array.isArray(req.body?.noteIds) ? req.body.noteIds : [];
+  const rawFolderIds = Array.isArray(req.body?.folderIds) ? req.body.folderIds : [];
+  const noteIds = Array.from(
+    new Set(rawNoteIds.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0))
+  ).slice(0, MAX_BULK_NOTES);
+  const folderIds = Array.from(
+    new Set(rawFolderIds.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0))
+  ).slice(0, MAX_BULK_FOLDERS);
+
+  if (noteIds.length === 0 && folderIds.length === 0) {
+    res.status(400).json({ error: 'Select at least one folder or note to move' });
+    return;
+  }
+
+  const targetWorkspaceId = typeof req.body?.targetWorkspaceId === 'string' ? req.body.targetWorkspaceId.trim() : '';
+  const targetFolderId =
+    typeof req.body?.targetFolderId === 'string' && req.body.targetFolderId.trim()
+      ? req.body.targetFolderId.trim()
+      : null;
+
+  if (!targetWorkspaceId || !assertWorkspaceOwner(targetWorkspaceId, req.user!.id)) {
+    res.status(400).json({ error: 'Valid target workspace is required' });
+    return;
+  }
+
+  if (targetFolderId) {
+    const destFolder = db.prepare('SELECT workspace_id FROM folders WHERE id = ?').get(targetFolderId) as
+      | { workspace_id: string }
+      | undefined;
+    if (!destFolder || destFolder.workspace_id !== targetWorkspaceId) {
+      res.status(400).json({ error: 'Target folder not found in target workspace' });
+      return;
+    }
+  }
+
+  const now = new Date().toISOString();
+  let movedFolders = 0;
+  let movedNotes = 0;
+
+  const moveTx = db.transaction(() => {
+    const ensureTagsInTarget = (tagsJsonList: string[]) => {
+      if (tagsJsonList.length === 0) return;
+      const existingRows = db
+        .prepare('SELECT name FROM tags WHERE workspace_id = ?')
+        .all(targetWorkspaceId) as Array<{ name: string }>;
+      const existingSet = new Set(existingRows.map((r) => r.name));
+      const insertTag = db.prepare('INSERT INTO tags (id, workspace_id, name, created_at) VALUES (?, ?, ?, ?)');
+      for (const raw of tagsJsonList) {
+        try {
+          const parsed = JSON.parse(raw) as unknown;
+          if (Array.isArray(parsed)) {
+            for (const tag of parsed) {
+              if (typeof tag === 'string' && tag.trim() && !existingSet.has(tag)) {
+                existingSet.add(tag);
+                insertTag.run(crypto.randomUUID(), targetWorkspaceId, tag, now);
+              }
+            }
+          }
+        } catch {
+          // ignore malformed tags_json
+        }
+      }
+    };
+
+    const validFolders = new Map<string, { id: string; workspace_id: string; parent_id: string | null }>();
+    const selectFolderStmt = db.prepare('SELECT id, workspace_id, parent_id FROM folders WHERE id = ?');
+    for (const fid of folderIds) {
+      const row = selectFolderStmt.get(fid) as
+        | { id: string; workspace_id: string; parent_id: string | null }
+        | undefined;
+      if (!row || !assertWorkspaceOwner(row.workspace_id, req.user!.id)) continue;
+      if (targetFolderId && isFolderDescendant(row.id, targetFolderId)) continue;
+      validFolders.set(row.id, row);
+    }
+
+    // Only reparent top-level selected folders so nested selection hierarchy stays intact
+    const isAncestorSelected = (folderId: string): boolean => {
+      let cur = validFolders.get(folderId)?.parent_id ?? null;
+      const visited = new Set<string>();
+      while (cur) {
+        if (visited.has(cur)) break;
+        visited.add(cur);
+        if (validFolders.has(cur)) return true;
+        const row = selectFolderStmt.get(cur) as { parent_id: string | null } | undefined;
+        cur = row ? row.parent_id : null;
+      }
+      return false;
+    };
+
+    const topLevelFolders = Array.from(validFolders.values()).filter((f) => !isAncestorSelected(f.id));
+    const listChildrenStmt = db.prepare('SELECT id FROM folders WHERE parent_id = ?');
+    const updateFolderParentStmt = db.prepare(
+      'UPDATE folders SET workspace_id = ?, parent_id = ?, updated_at = ? WHERE id = ?'
+    );
+    const updateFolderWsStmt = db.prepare('UPDATE folders SET workspace_id = ?, updated_at = ? WHERE id = ?');
+    const selectNotesInFolderStmt = db.prepare('SELECT id, tags_json FROM notes WHERE folder_id = ?');
+    const updateNotesInFolderWsStmt = db.prepare(
+      'UPDATE notes SET workspace_id = ?, category_id = NULL, updated_at = ? WHERE folder_id = ?'
+    );
+
+    const movedSubtreeFolderIds = new Set<string>();
+    const crossWsTagsJson: string[] = [];
+
+    for (const folder of topLevelFolders) {
+      const switchingWorkspace = folder.workspace_id !== targetWorkspaceId;
+      updateFolderParentStmt.run(targetWorkspaceId, targetFolderId, now, folder.id);
+      movedFolders += 1;
+
+      if (switchingWorkspace) {
+        // BFS over descendants so nested folders & notes migrate with the moved folder
+        const queue: string[] = [folder.id];
+        while (queue.length > 0) {
+          const curId = queue.shift()!;
+          if (movedSubtreeFolderIds.has(curId)) continue;
+          movedSubtreeFolderIds.add(curId);
+
+          if (curId !== folder.id) {
+            updateFolderWsStmt.run(targetWorkspaceId, now, curId);
+          }
+
+          const innerNotes = selectNotesInFolderStmt.all(curId) as Array<{ id: string; tags_json: string }>;
+          for (const inner of innerNotes) {
+            crossWsTagsJson.push(inner.tags_json);
+          }
+          if (innerNotes.length > 0) {
+            updateNotesInFolderWsStmt.run(targetWorkspaceId, now, curId);
+          }
+
+          const children = listChildrenStmt.all(curId) as Array<{ id: string }>;
+          for (const ch of children) {
+            if (!movedSubtreeFolderIds.has(ch.id)) queue.push(ch.id);
+          }
+        }
+      }
+    }
+
+    const selectNoteStmt = db.prepare('SELECT id, workspace_id, tags_json FROM notes WHERE id = ?');
+    const updateNoteSameWsStmt = db.prepare('UPDATE notes SET folder_id = ?, updated_at = ? WHERE id = ?');
+    const updateNoteCrossWsStmt = db.prepare(
+      'UPDATE notes SET workspace_id = ?, folder_id = ?, category_id = NULL, updated_at = ? WHERE id = ?'
+    );
+
+    for (const nid of noteIds) {
+      const note = selectNoteStmt.get(nid) as
+        | { id: string; workspace_id: string; tags_json: string }
+        | undefined;
+      if (!note || !assertWorkspaceOwner(note.workspace_id, req.user!.id)) continue;
+
+      if (note.workspace_id !== targetWorkspaceId) {
+        crossWsTagsJson.push(note.tags_json);
+        updateNoteCrossWsStmt.run(targetWorkspaceId, targetFolderId, now, note.id);
+      } else {
+        updateNoteSameWsStmt.run(targetFolderId, now, note.id);
+      }
+      movedNotes += 1;
+    }
+
+    if (crossWsTagsJson.length > 0) {
+      ensureTagsInTarget(crossWsTagsJson);
+    }
+  });
+
+  moveTx();
+
+  broadcastToUser(
+    req.user!.id,
+    {
+      type: 'bulk:updated',
+      payload: { action: 'move', targetWorkspaceId, targetFolderId, movedFolders, movedNotes },
+      originClientId: req.get('X-Client-Id'),
+      timestamp: now,
+    },
+    req.get('X-Client-Id')
+  );
+  res.json({ ok: true, movedFolders, movedNotes });
+});
+
+app.post('/api/bulk/delete', requireAuth, (req: AuthenticatedRequest, res) => {
+  if (req.user!.role === 'viewer') {
+    res.status(403).json({ error: 'Viewers cannot delete items' });
+    return;
+  }
+
+  const rawNoteIds = Array.isArray(req.body?.noteIds) ? req.body.noteIds : [];
+  const rawFolderIds = Array.isArray(req.body?.folderIds) ? req.body.folderIds : [];
+  const noteIds = Array.from(
+    new Set(rawNoteIds.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0))
+  ).slice(0, MAX_BULK_NOTES);
+  const folderIds = Array.from(
+    new Set(rawFolderIds.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0))
+  ).slice(0, MAX_BULK_FOLDERS);
+
+  if (noteIds.length === 0 && folderIds.length === 0) {
+    res.status(400).json({ error: 'Select at least one folder or note to delete' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  let deletedFolders = 0;
+  let deletedNotes = 0;
+
+  const deleteTx = db.transaction(() => {
+    const selectNoteStmt = db.prepare('SELECT id, workspace_id FROM notes WHERE id = ?');
+    const deleteNoteStmt = db.prepare('DELETE FROM notes WHERE id = ?');
+    for (const nid of noteIds) {
+      const row = selectNoteStmt.get(nid) as { id: string; workspace_id: string } | undefined;
+      if (!row || !assertWorkspaceOwner(row.workspace_id, req.user!.id)) continue;
+      deletedNotes += deleteNoteStmt.run(row.id).changes;
+    }
+
+    const selectFolderStmt = db.prepare('SELECT id, workspace_id FROM folders WHERE id = ?');
+    const deleteFolderStmt = db.prepare('DELETE FROM folders WHERE id = ?');
+    for (const fid of folderIds) {
+      const row = selectFolderStmt.get(fid) as { id: string; workspace_id: string } | undefined;
+      if (!row || !assertWorkspaceOwner(row.workspace_id, req.user!.id)) continue;
+      deletedFolders += deleteFolderStmt.run(row.id).changes;
+    }
+  });
+
+  deleteTx();
+
+  broadcastToUser(
+    req.user!.id,
+    {
+      type: 'bulk:updated',
+      payload: { action: 'delete', deletedFolders, deletedNotes },
+      originClientId: req.get('X-Client-Id'),
+      timestamp: now,
+    },
+    req.get('X-Client-Id')
+  );
+  res.json({ ok: true, deletedFolders, deletedNotes });
+});
+
 // ---------- CATEGORIES & TAGS ----------
 
 app.post('/api/categories', requireAuth, (req: AuthenticatedRequest, res) => {

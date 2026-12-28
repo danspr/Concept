@@ -197,6 +197,7 @@ export interface SyncEvent {
     | 'category:updated'
     | 'tag:updated'
     | 'share:updated'
+    | 'bulk:updated'
     | 'presence:update';
   payload: unknown;
   originClientId?: string;

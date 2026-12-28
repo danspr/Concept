@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Edit3,
   FileText,
   Folder as FolderIcon,
@@ -43,6 +47,13 @@ interface SidebarTreeProps {
   onRenameNote: (noteId: string, title: string) => void;
   onMoveNote: (noteId: string, folderId: string | null) => void;
   onDeleteNote: (noteId: string) => void;
+  onBulkMove?: (payload: {
+    folderIds: string[];
+    noteIds: string[];
+    targetWorkspaceId: string;
+    targetFolderId: string | null;
+  }) => Promise<boolean>;
+  onBulkDelete?: (payload: { folderIds: string[]; noteIds: string[] }) => Promise<boolean>;
   onOpenImport?: () => void;
   embedded?: boolean;
   hideWorkspaceBar?: boolean;
@@ -71,6 +82,8 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
   onRenameNote,
   onMoveNote,
   onDeleteNote,
+  onBulkMove,
+  onBulkDelete,
   onOpenImport,
   embedded = false,
   hideWorkspaceBar = false,
@@ -107,6 +120,28 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
     | { kind: 'folder'; id: string; name: string }
     | null
   >(null);
+
+  // Multi-select & bulk actions state
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedFolderIds, setSelectedFolderIds] = useState<Set<string>>(() => new Set());
+  const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(() => new Set());
+  const [showBulkMove, setShowBulkMove] = useState(false);
+  const [bulkTargetWorkspaceId, setBulkTargetWorkspaceId] = useState(activeWorkspaceId);
+  const [bulkTargetFolderId, setBulkTargetFolderId] = useState('__root__');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [pendingBulkDelete, setPendingBulkDelete] = useState<{
+    folderIds: string[];
+    noteIds: string[];
+  } | null>(null);
+
+  useEffect(() => {
+    setSelectMode(false);
+    setSelectedFolderIds(new Set());
+    setSelectedNoteIds(new Set());
+    setShowBulkMove(false);
+    setBulkTargetWorkspaceId(activeWorkspaceId);
+    setBulkTargetFolderId('__root__');
+  }, [activeWorkspaceId]);
 
   // Close menus on outside click
   useEffect(() => {
@@ -171,8 +206,149 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
   const hasActiveFilters = typeFilter !== 'all' || tagFilter !== 'all' || catFilter !== 'all';
   const isFiltering = Boolean(search.trim()) || hasActiveFilters;
 
+  const hasAnyExpandedFolder = useMemo(
+    () => wsFolders.some((f) => expandedFolders[f.id] ?? true),
+    [wsFolders, expandedFolders]
+  );
+
+  const toggleAllFolders = () => {
+    const nextOpen = !hasAnyExpandedFolder;
+    setExpandedFolders((prev) => {
+      const next = { ...prev };
+      for (const f of wsFolders) {
+        next[f.id] = nextOpen;
+      }
+      return next;
+    });
+  };
+
   const toggleFolder = (id: string) => {
     setExpandedFolders((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }));
+  };
+
+  // Valid selection sets pruned against current workspace items
+  const validSelectedFolders = useMemo(() => {
+    const wsFolderIdSet = new Set(wsFolders.map((f) => f.id));
+    return Array.from(selectedFolderIds).filter((id) => wsFolderIdSet.has(id));
+  }, [selectedFolderIds, wsFolders]);
+
+  const validSelectedNotes = useMemo(() => {
+    const wsNoteIdSet = new Set(wsNotes.map((n) => n.id));
+    return Array.from(selectedNoteIds).filter((id) => wsNoteIdSet.has(id));
+  }, [selectedNoteIds, wsNotes]);
+
+  const totalSelected = validSelectedFolders.length + validSelectedNotes.length;
+  const selectableAllCount = isFiltering ? filteredNotes.length : wsFolders.length + wsNotes.length;
+  const isAllSelected = selectableAllCount > 0 && (
+    isFiltering
+      ? filteredNotes.every((n) => selectedNoteIds.has(n.id))
+      : validSelectedFolders.length === wsFolders.length && validSelectedNotes.length === wsNotes.length
+  );
+
+  const clearSelectionAndExit = () => {
+    setSelectMode(false);
+    setSelectedFolderIds(new Set());
+    setSelectedNoteIds(new Set());
+    setShowBulkMove(false);
+  };
+
+  const toggleFolderSelection = (folderId: string) => {
+    setSelectedFolderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderId)) next.delete(folderId);
+      else next.add(folderId);
+      return next;
+    });
+  };
+
+  const toggleNoteSelection = (noteId: string) => {
+    setSelectedNoteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(noteId)) next.delete(noteId);
+      else next.add(noteId);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (isAllSelected) {
+      setSelectedFolderIds(new Set());
+      setSelectedNoteIds(new Set());
+      return;
+    }
+    if (isFiltering) {
+      setSelectedFolderIds(new Set());
+      setSelectedNoteIds(new Set(filteredNotes.map((n) => n.id)));
+    } else {
+      setSelectedFolderIds(new Set(wsFolders.map((f) => f.id)));
+      setSelectedNoteIds(new Set(wsNotes.map((n) => n.id)));
+    }
+  };
+
+  // Destination folders for bulk move, excluding selected folders and their descendants (cycle prevention)
+  const bulkDestFolders = useMemo(() => {
+    const destWsFolders = folders
+      .filter((f) => f.workspaceId === bulkTargetWorkspaceId)
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+
+    if (bulkTargetWorkspaceId !== activeWorkspaceId || validSelectedFolders.length === 0) {
+      return destWsFolders;
+    }
+
+    const blocked = new Set<string>(validSelectedFolders);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const f of destWsFolders) {
+        if (f.parentId && blocked.has(f.parentId) && !blocked.has(f.id)) {
+          blocked.add(f.id);
+          added = true;
+        }
+      }
+    }
+    return destWsFolders.filter((f) => !blocked.has(f.id));
+  }, [folders, bulkTargetWorkspaceId, activeWorkspaceId, validSelectedFolders]);
+
+  const formatSelectionLabel = (folderCount: number, noteCount: number) => {
+    const parts: string[] = [];
+    if (folderCount > 0) parts.push(`${folderCount} ${folderCount === 1 ? 'folder' : 'folders'}`);
+    if (noteCount > 0) parts.push(`${noteCount} ${noteCount === 1 ? 'item' : 'items'}`);
+    return parts.join(' and ') || '0 items';
+  };
+
+  const handleOpenBulkMove = () => {
+    if (totalSelected === 0) return;
+    setBulkTargetWorkspaceId(activeWorkspaceId);
+    setBulkTargetFolderId('__root__');
+    setShowBulkMove((v) => !v);
+  };
+
+  const handleConfirmBulkMove = async () => {
+    if (!onBulkMove || totalSelected === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      const ok = await onBulkMove({
+        folderIds: validSelectedFolders,
+        noteIds: validSelectedNotes,
+        targetWorkspaceId: bulkTargetWorkspaceId,
+        targetFolderId: bulkTargetFolderId === '__root__' ? null : bulkTargetFolderId,
+      });
+      if (ok) clearSelectionAndExit();
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (!onBulkDelete || !pendingBulkDelete || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      const ok = await onBulkDelete(pendingBulkDelete);
+      setPendingBulkDelete(null);
+      if (ok) clearSelectionAndExit();
+    } finally {
+      setBulkBusy(false);
+    }
   };
 
   const handleDragStartNote = (e: React.DragEvent, noteId: string) => {
@@ -210,29 +386,57 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
     return <FileText className="w-3 h-3 text-slate-400 shrink-0" />;
   };
 
+  const renderSelectionBox = (checked: boolean) => (
+    <span
+      aria-hidden="true"
+      className={`w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors ${
+        checked
+          ? 'bg-blue-600 border-blue-600 text-white'
+          : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900'
+      }`}
+    >
+      {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+    </span>
+  );
+
   const renderNoteRow = (note: NoteItem, depth: number) => {
     const isActive = note.id === activeNoteId;
+    const isSelected = selectMode && selectedNoteIds.has(note.id);
     const menuKey = `note:${note.id}`;
     const isMenuOpen = openItemMenu === menuKey;
 
     return (
       <div
         key={note.id}
-        draggable={canEdit}
+        draggable={canEdit && !selectMode}
         onDragStart={(e) => handleDragStartNote(e, note.id)}
         style={{ paddingLeft: `${depth * 12 + (embedded ? 8 : 8)}px` }}
         className={`group relative flex items-center justify-between gap-1 pr-1 rounded-md transition-colors cursor-pointer ${
           embedded ? 'py-1 text-xs min-h-[34px]' : 'py-1 text-xs min-h-[28px]'
         } ${
-          isActive
+          isSelected
+            ? 'bg-blue-100/80 dark:bg-blue-950/80 text-blue-800 dark:text-blue-200 font-medium'
+            : isActive && !selectMode
             ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-medium'
             : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
         }`}
-        onClick={() => {
-          if (renamingNoteId !== note.id) onSelectNote(note.id);
+        onClick={(e) => {
+          if (renamingNoteId === note.id) return;
+          if (canEdit && (selectMode || e.metaKey || e.ctrlKey || e.shiftKey)) {
+            if (!selectMode) {
+              setSelectMode(true);
+              setOpenItemMenu(null);
+            }
+            toggleNoteSelection(note.id);
+            return;
+          }
+          onSelectNote(note.id);
         }}
+        role={selectMode ? 'checkbox' : undefined}
+        aria-checked={selectMode ? isSelected : undefined}
       >
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          {selectMode && renderSelectionBox(isSelected)}
           {renderTypeIcon(note.type)}
           {renamingNoteId === note.id ? (
             <input
@@ -259,7 +463,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
           )}
         </div>
 
-        {canEdit && (
+        {canEdit && !selectMode && (
           <div className="relative shrink-0" data-item-menu>
             <button
               type="button"
@@ -334,6 +538,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
       <>
         {childFolders.map((folder) => {
           const isOpen = expandedFolders[folder.id] ?? true;
+          const isSelected = selectMode && selectedFolderIds.has(folder.id);
           const isDropOver = dragOverTarget === `folder:${folder.id}`;
           const menuKey = `folder:${folder.id}`;
           const isMenuOpen = openItemMenu === menuKey;
@@ -341,9 +546,10 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
           return (
             <div key={folder.id}>
               <div
-                draggable={canEdit}
+                draggable={canEdit && !selectMode}
                 onDragStart={(e) => handleDragStartFolder(e, folder.id)}
                 onDragOver={(e) => {
+                  if (selectMode) return;
                   e.preventDefault();
                   e.stopPropagation();
                   setDragOverTarget(`folder:${folder.id}`);
@@ -354,52 +560,99 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
                 className={`group relative flex items-center justify-between gap-1 pr-1 rounded-md transition-colors ${
                   embedded ? 'py-1 text-xs min-h-[34px]' : 'py-1 text-xs min-h-[28px]'
                 } ${
-                  isDropOver
+                  isSelected
+                    ? 'bg-blue-100/80 dark:bg-blue-950/80 text-blue-800 dark:text-blue-200'
+                    : isDropOver
                     ? 'bg-blue-100 dark:bg-blue-900/50 ring-1 ring-blue-500'
                     : 'text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/70'
                 }`}
               >
-                <button
-                  type="button"
-                  onClick={() => toggleFolder(folder.id)}
-                  className="flex items-center gap-1.5 min-w-0 flex-1 text-left py-0.5"
-                >
-                  {isOpen ? (
-                    <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+                <div className="flex items-center gap-0.5 min-w-0 flex-1">
+                  {selectMode ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleFolder(folder.id);
+                        }}
+                        className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+                        aria-label={isOpen ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
+                      >
+                        {isOpen ? (
+                          <ChevronDown className="w-3 h-3" />
+                        ) : (
+                          <ChevronRight className="w-3 h-3" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleFolderSelection(folder.id)}
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        className="flex items-center gap-1.5 min-w-0 flex-1 text-left py-0.5"
+                      >
+                        {renderSelectionBox(isSelected)}
+                        {isOpen ? (
+                          <FolderOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                        ) : (
+                          <FolderIcon className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                        )}
+                        <span className="font-medium truncate">{folder.name}</span>
+                      </button>
+                    </>
                   ) : (
-                    <ChevronRight className="w-3 h-3 text-slate-400 shrink-0" />
-                  )}
-                  {isOpen ? (
-                    <FolderOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                  ) : (
-                    <FolderIcon className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
-                  )}
-                  {renamingFolderId === folder.id ? (
-                    <input
-                      autoFocus
-                      value={renameText}
-                      onChange={(e) => setRenameText(e.target.value)}
-                      onClick={(e) => e.stopPropagation()}
-                      onBlur={() => {
-                        if (renameText.trim()) onRenameFolder(folder.id, renameText.trim());
-                        setRenamingFolderId(null);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          if (renameText.trim()) onRenameFolder(folder.id, renameText.trim());
-                          setRenamingFolderId(null);
-                        } else if (e.key === 'Escape') {
-                          setRenamingFolderId(null);
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        if (canEdit && (e.metaKey || e.ctrlKey || e.shiftKey)) {
+                          setSelectMode(true);
+                          setOpenItemMenu(null);
+                          toggleFolderSelection(folder.id);
+                          return;
                         }
+                        toggleFolder(folder.id);
                       }}
-                      className="w-full bg-white dark:bg-slate-900 border border-blue-500 rounded px-1.5 py-0.5 text-xs"
-                    />
-                  ) : (
-                    <span className="font-medium truncate">{folder.name}</span>
+                      className="flex items-center gap-1.5 min-w-0 flex-1 text-left py-0.5"
+                    >
+                      {isOpen ? (
+                        <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+                      ) : (
+                        <ChevronRight className="w-3 h-3 text-slate-400 shrink-0" />
+                      )}
+                      {isOpen ? (
+                        <FolderOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                      ) : (
+                        <FolderIcon className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                      )}
+                      {renamingFolderId === folder.id ? (
+                        <input
+                          autoFocus
+                          value={renameText}
+                          onChange={(e) => setRenameText(e.target.value)}
+                          onClick={(e) => e.stopPropagation()}
+                          onBlur={() => {
+                            if (renameText.trim()) onRenameFolder(folder.id, renameText.trim());
+                            setRenamingFolderId(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              if (renameText.trim()) onRenameFolder(folder.id, renameText.trim());
+                              setRenamingFolderId(null);
+                            } else if (e.key === 'Escape') {
+                              setRenamingFolderId(null);
+                            }
+                          }}
+                          className="w-full bg-white dark:bg-slate-900 border border-blue-500 rounded px-1.5 py-0.5 text-xs"
+                        />
+                      ) : (
+                        <span className="font-medium truncate">{folder.name}</span>
+                      )}
+                    </button>
                   )}
-                </button>
+                </div>
 
-                {canEdit && (
+                {canEdit && !selectMode && (
                   <div className="relative shrink-0" data-item-menu>
                     <button
                       type="button"
@@ -843,12 +1096,167 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
         )}
       </div>
 
-      {/* Compact Explorer Header */}
-      <div className={embedded ? 'px-2.5 pt-1.5 pb-0.5 flex items-center justify-between' : 'px-2.5 pt-2 pb-1 flex items-center justify-between'}>
-        <span className="text-[11px] font-semibold text-slate-400">
-          {isFiltering ? `Results (${filteredNotes.length})` : 'Explorer'}
-        </span>
+      {/* Compact Explorer Header + Collapse All + Multi-Select Toggle */}
+      <div
+        className={`${
+          embedded ? 'px-2.5 pt-1.5 pb-1' : 'px-2.5 pt-2 pb-1'
+        } flex items-center justify-between gap-2`}
+      >
+        {selectMode ? (
+          <>
+            <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 tabular-nums truncate">
+              {totalSelected} selected
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={toggleSelectAll}
+                className="text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                {isAllSelected ? 'Clear' : 'Select all'}
+              </button>
+              <button
+                type="button"
+                onClick={clearSelectionAndExit}
+                className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800"
+              >
+                Done
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <span className="text-[11px] font-semibold text-slate-400">
+              {isFiltering ? `Results (${filteredNotes.length})` : 'Explorer'}
+            </span>
+            <div className="flex items-center gap-0.5 shrink-0">
+              {!isFiltering && wsFolders.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleAllFolders}
+                  className={`rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${
+                    embedded ? 'p-1.5' : 'p-1'
+                  }`}
+                  title={hasAnyExpandedFolder ? 'Collapse all folders' : 'Expand all folders'}
+                  aria-label={hasAnyExpandedFolder ? 'Collapse all folders' : 'Expand all folders'}
+                >
+                  {hasAnyExpandedFolder ? (
+                    <ChevronsDownUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronsUpDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+              {canEdit && (onBulkMove || onBulkDelete) && (wsFolders.length > 0 || wsNotes.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenItemMenu(null);
+                    setMovingNoteId(null);
+                    setSelectMode(true);
+                  }}
+                  className={`rounded-md text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${
+                    embedded ? 'p-1.5' : 'p-1'
+                  }`}
+                  title="Select multiple items"
+                  aria-label="Select multiple items"
+                >
+                  <CheckSquare className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </>
+        )}
       </div>
+
+      {/* Sticky Bulk Action Bar */}
+      {selectMode && (
+        <div
+          className={`sticky top-0 z-20 mx-2 mb-1.5 rounded-lg border border-blue-200 dark:border-blue-800/80 bg-blue-50/95 dark:bg-blue-950/95 backdrop-blur-xs p-1.5 space-y-1.5 shadow-sm`}
+        >
+          <div className="flex items-center gap-1.5">
+            {onBulkMove && (
+              <button
+                type="button"
+                disabled={totalSelected === 0 || bulkBusy}
+                onClick={handleOpenBulkMove}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-md border border-blue-200 dark:border-blue-700 bg-white dark:bg-slate-900 px-2 py-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-100 hover:border-blue-400 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+              >
+                <MoveRight className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span>Move</span>
+              </button>
+            )}
+            {onBulkDelete && (
+              <button
+                type="button"
+                disabled={totalSelected === 0 || bulkBusy}
+                onClick={() =>
+                  setPendingBulkDelete({
+                    folderIds: validSelectedFolders,
+                    noteIds: validSelectedNotes,
+                  })
+                }
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-md border border-red-200 dark:border-red-800/70 bg-white dark:bg-slate-900 px-2 py-1.5 text-[11px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Delete</span>
+              </button>
+            )}
+          </div>
+
+          {showBulkMove && totalSelected > 0 && (
+            <div className="pt-1 border-t border-blue-200/80 dark:border-blue-800/70 space-y-1.5">
+              {workspaces.length > 1 && (
+                <select
+                  value={bulkTargetWorkspaceId}
+                  onChange={(e) => {
+                    setBulkTargetWorkspaceId(e.target.value);
+                    setBulkTargetFolderId('__root__');
+                  }}
+                  aria-label="Destination workspace"
+                  className="w-full rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-800 dark:text-slate-100"
+                >
+                  {workspaces.map((ws) => (
+                    <option key={ws.id} value={ws.id}>
+                      Workspace: {ws.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <select
+                value={bulkTargetFolderId}
+                onChange={(e) => setBulkTargetFolderId(e.target.value)}
+                aria-label="Destination folder"
+                className="w-full rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-800 dark:text-slate-100"
+              >
+                <option value="__root__">Workspace Root</option>
+                {bulkDestFolders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkMove(false)}
+                  className="px-2 py-1 rounded text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void handleConfirmBulkMove()}
+                  className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold disabled:opacity-50"
+                >
+                  {bulkBusy ? 'Moving…' : 'Move Here'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {creatingFolderParent === null && (
         <form
@@ -958,6 +1366,34 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
           }
           setPendingDelete(null);
         }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingBulkDelete)}
+        title={`Delete ${formatSelectionLabel(
+          pendingBulkDelete?.folderIds.length || 0,
+          pendingBulkDelete?.noteIds.length || 0
+        )}?`}
+        description={
+          pendingBulkDelete && pendingBulkDelete.folderIds.length > 0 ? (
+            <>
+              Selected items will be permanently deleted. Subfolders inside selected folders will also be removed, and any unselected items inside those folders will move to the workspace root.
+            </>
+          ) : (
+            <>
+              Are you sure you want to permanently delete{' '}
+              <strong>
+                {formatSelectionLabel(0, pendingBulkDelete?.noteIds.length || 0)}
+              </strong>
+              ? This action cannot be undone.
+            </>
+          )
+        }
+        confirmLabel={bulkBusy ? 'Deleting…' : 'Delete Selected'}
+        onCancel={() => {
+          if (!bulkBusy) setPendingBulkDelete(null);
+        }}
+        onConfirm={() => void handleConfirmBulkDelete()}
       />
     </div>
   );
